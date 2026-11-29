@@ -25,7 +25,7 @@ except ImportError:
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-passkeys-20261129-1"
+BUILD_ID = "inventory-passkeys-browser-20261129-1"
 ROOT = Path(__file__).resolve().parent
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),

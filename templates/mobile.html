@@ -57,6 +57,7 @@
       <a id="admin-link" href="{{ url_for('admin.dashboard') }}" hidden>管理後台</a>
       <button class="secondary" id="logout" hidden>登出</button>
     </header>
+    <p id="passkey-browser-help" hidden>你正在 LINE 內開啟網站。若要使用 Face ID，請從 LINE 右上角選單改用 Safari 開啟。</p>
     <p id="message" role="status" aria-live="polite"></p>
     <form id="account-form" hidden>
       <label for="username">帳號</label>
@@ -79,6 +80,7 @@
               <button value="add">新增通行密鑰</button>
               <button class="secondary" value="remove">撤銷全部通行密鑰</button>
             </div>
+            <button id="passkey-save-on-device" type="button" hidden>在手機上儲存通行密鑰</button>
           </form>
         </details>
       </section>

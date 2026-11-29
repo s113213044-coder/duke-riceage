@@ -31,7 +31,7 @@ const errors = {
   passkey_origin: "請從支援通行密鑰的 HTTPS 網址開啟網站。",
   passkey_verification: "通行密鑰驗證失敗，請重試或使用帳密登入。",
   passkey_exists: "這把通行密鑰已設定。",
-  passkey_cancelled: "通行密鑰操作未完成，可以重新嘗試。",
+  passkey_cancelled: "通行密鑰尚未完成。如果沒有出現確認畫面，請用 Safari 並檢查密碼與通行密鑰的自動填寫設定。",
   invalid_username: "請輸入 2 到 32 字的帳號，可用文字、數字、底線、點或連字號。",
   invalid_password: "密碼長度需為 8 到 128 字。",
   username_taken: "這個帳號已存在，請登入或換個名稱。",
@@ -185,6 +185,7 @@ function signedOut() {
   if (pendingDialog.open) pendingDialog.close();
   passkeySettings.open = false;
   byId("passkey-form").reset();
+  clearPasskeySetup();
   current = null;
   stopLiveScan();
   clearItem();
@@ -241,9 +242,19 @@ byId("logout").addEventListener("click", () => run(async () => {
 
 const passkeyLogin = byId("passkey-login");
 const passkeySettings = byId("passkey-settings");
-const passkeysAvailable = window.isSecureContext && Boolean(window.PublicKeyCredential)
-  && location.origin === byId("app").dataset.passkeyOrigin;
+const passkeySave = byId("passkey-save-on-device");
+const onPasskeyOrigin = location.origin === byId("app").dataset.passkeyOrigin;
+const inLine = /\bLine\//i.test(navigator.userAgent);
+const passkeysAvailable = onPasskeyOrigin && !inLine && window.isSecureContext
+  && Boolean(window.PublicKeyCredential);
 passkeyLogin.hidden = passkeySettings.hidden = !passkeysAvailable;
+byId("passkey-browser-help").hidden = !onPasskeyOrigin || !inLine;
+let preparedPasskey;
+
+function clearPasskeySetup() {
+  preparedPasskey = undefined;
+  passkeySave.hidden = true;
+}
 
 function decodePasskeyBytes(value) {
   return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0));
@@ -263,15 +274,19 @@ function decodePasskeyOptions(options) {
   return options;
 }
 
-async function usePasskey(action, input = {}) {
-  const options = await post("/passkeys/" + action + "/options", input);
+async function finishPasskey(action, options) {
   let credential;
   try {
     const request = { publicKey: decodePasskeyOptions(options) };
     credential = action === "register" ? await navigator.credentials.create(request)
       : await navigator.credentials.get(request);
   } catch (error) {
-    throw new Error(errors.passkey_cancelled, { cause: "passkey_cancelled" });
+    const messages = {
+      InvalidStateError: "這支裝置已有此網站的通行密鑰，可先試用通行密鑰登入。",
+      NotSupportedError: "這個瀏覽器或密碼管理工具不支援此通行密鑰，請用 Safari 開啟。",
+      SecurityError: "這個頁面無法使用通行密鑰，請在 Safari 直接開啟冰箱的 HTTPS 網址。",
+    };
+    throw new Error(messages[error.name] || errors.passkey_cancelled, { cause: "passkey_cancelled" });
   }
   if (!credential) throw new Error(errors.passkey_cancelled, { cause: "passkey_cancelled" });
   const response = {};
@@ -284,7 +299,7 @@ async function usePasskey(action, input = {}) {
 }
 
 passkeyLogin.addEventListener("click", () => run(async () => {
-  await usePasskey("login");
+  await finishPasskey("login", await post("/passkeys/login/options"));
   await refresh();
   show("");
 }, "正在使用通行密鑰登入…"));
@@ -296,6 +311,7 @@ byId("passkey-form").addEventListener("submit", async event => {
   const remove = event.submitter?.value === "remove";
   const form = event.currentTarget;
   form.reset();
+  clearPasskeySetup();
   if (remove && !window.confirm("撤銷這個帳號的所有通行密鑰？之後仍可用帳密登入。")) return;
   const buttons = form.querySelectorAll("button");
   buttons.forEach(button => { button.disabled = true; });
@@ -305,15 +321,24 @@ byId("passkey-form").addEventListener("submit", async event => {
         await post("/passkeys/remove", { password });
         show("已撤銷這個帳號的所有通行密鑰。");
       } else {
-        await usePasskey("register", { password });
-        passkeySettings.open = false;
-        show("通行密鑰已設定。下次可用它登入。");
+        preparedPasskey = await post("/passkeys/register/options", { password });
+        passkeySave.hidden = false;
+        show("密碼確認完成，請點「在手機上儲存通行密鑰」。");
       }
     });
   } finally {
     buttons.forEach(button => { button.disabled = false; });
   }
 });
+
+passkeySave.addEventListener("click", () => run(async () => {
+  if (!preparedPasskey) return;
+  const options = preparedPasskey;
+  clearPasskeySetup();
+  await finishPasskey("register", options);
+  passkeySettings.open = false;
+  show("通行密鑰已設定。下次可用它登入。");
+}));
 
 const observedDate = byId("observed-date");
 const dateKind = byId("date-kind");
