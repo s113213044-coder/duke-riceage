@@ -6,19 +6,26 @@ async function main() {
   for await (const chunk of process.stdin) {
     chunks.push(chunk);
   }
-  const contrast = process.argv[2] === "contrast";
-  const dotPrint = process.argv[2] === "dot-print";
-  const worker = await createWorker(dotPrint ? "eng" : contrast ? "chi_tra+eng" : "eng+chi_tra", OEM.LSTM_ONLY, {
+  const mode = process.argv[2];
+  const dotPrint = mode === "dot-print" || mode === "dot-batch";
+  const batch = mode === "batch" || mode === "dot-batch";
+  const worker = await createWorker(dotPrint ? "eng" : "eng+chi_tra", OEM.LSTM_ONLY, {
     langPath: join(__dirname, "ocr-model"),
     cacheMethod: "none",
   });
   try {
-    const mode = dotPrint ? PSM.SINGLE_LINE : contrast ? PSM.SINGLE_BLOCK : PSM.SPARSE_TEXT;
+    const pageMode = dotPrint ? PSM.SINGLE_LINE : mode === "contrast" ? PSM.SINGLE_BLOCK : PSM.SPARSE_TEXT;
     await worker.setParameters(dotPrint
-      ? { tessedit_pageseg_mode: mode, tessedit_char_whitelist: "0123456789./:- " }
-      : { tessedit_pageseg_mode: mode });
-    const { data } = await worker.recognize(Buffer.concat(chunks));
-    process.stdout.write(JSON.stringify(data.text));
+      ? { tessedit_pageseg_mode: pageMode, tessedit_char_whitelist: "0123456789./:- " }
+      : { tessedit_pageseg_mode: pageMode, thresholding_method: batch ? "2" : "0" });
+    const input = Buffer.concat(chunks);
+    const images = batch ? JSON.parse(input).map((image) => Buffer.from(image, "base64")) : [input];
+    const text = [];
+    for (const image of images) {
+      const { data } = await worker.recognize(image);
+      text.push(data.text);
+    }
+    process.stdout.write(JSON.stringify(batch ? text : text[0]));
   } finally {
     await worker.terminate();
   }

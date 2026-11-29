@@ -2,6 +2,18 @@
 
 ## 2026-11-29
 
+### 條碼與日期辨識改良
+
+- 手機拍攝條碼後先查商品。日期 OCR 在拍攝日期時執行，減少開啟入庫表單的等待。
+- 條碼整張讀取失敗後，重試較清楚的局部區域，校正斜拍方向並保留遠拍條碼的細節。
+- 日期 OCR 先讀原始方向，必要時校正斜角、嘗試四個方向，並用自適應二值化處理光線不均。瓶身點陣印字會在局部去除背景明暗變化並連接墨點。
+- 同一批日期變體共用一個 OCR worker。辨識結果仍交給使用者確認，多個候選日期可選擇。
+- Pi 可使用本機 Tesseract 5。批次影像以多頁 TIFF 傳入，避免每張影像都重新載入模型。
+- 在 8 張條碼測試圖和 10 張日期測試圖上，條碼從 7 張讀對提高到 8 張，日期從 4 張提高到 10 張。測試包含旋轉、透視變形、遠拍和使用者提供的瓶身點陣印字。
+- 在 Pi 3 上，相同示範條碼的掃碼查詢從約 7.6 秒降到 1.6 秒，原始瓶身照片的日期辨識從約 23 秒降到 9.7 秒。橫拍並重新壓縮的瓶身照片約 15 秒，辨識結果為 2027-06-12。
+
+技術參考：[ZXing WASM ReaderOptions](https://sec-ant.github.io/zxing-wasm/docs/interfaces/full.ReaderOptions.html) · [Tesseract 影像品質說明](https://tesseract-ocr.github.io/tessdoc/ImproveQuality.html) · [Tesseract CLI](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html)
+
 ### 原型與資料模型
 
 - 以 Flask 和 SQLite 建立商品表與逐件庫存。一個商品條碼可對應多件食物，每件有自己的庫存編號。

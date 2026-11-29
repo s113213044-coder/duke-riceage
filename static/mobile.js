@@ -384,7 +384,7 @@ function scanFile(input) {
   if (!file) return;
   run(async () => {
     clearItem();
-    await setProduct(await upload("/scan", file, ["product_not_found"]));
+    await setProduct(await upload("/scan", file, ["product_not_found"], { barcode_only: "1" }));
   }, "正在辨識商品…");
 }
 

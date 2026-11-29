@@ -17,7 +17,7 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 ## 手機操作
 
 1. 建立帳號或登入。
-2. 用手機拍條碼或從相簿選擇照片，頁面會自動辨識。拍攝時包含完整條紋及左右留白。掃不到時，可以直接輸入條碼下方的數字。若是新商品，輸入品名。
+2. 用手機拍條碼或從相簿選擇照片，頁面會自動辨識並先顯示商品。拍攝時包含完整條紋及左右留白。掃不到時，可以直接輸入條碼下方的數字。若是新商品，輸入品名。
 3. 拍攝包裝上的日期，或直接在「核對日期」欄位輸入。辨識到唯一日期時會自動填入，辨識到多個日期時可挑選。拍完可在同一欄修正，再選擇它是製造日期或截止日期。
 4. 選擇存放位置與私人或共用，再按「申請入庫」。待確認畫面中按「確認入庫」才會寫入商品及庫存。按「取消」會保留原庫存。
 5. 在庫存清單按「申請取出」，再按「確認取出」。其他帳號無法取出私人食物。每次只能有一筆待確認操作，可以登入原帳號繼續或取消。
@@ -34,7 +34,7 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 
 「冰箱分區」可依冷凍室、冷藏上層、冷藏下層或門架篩選庫存，也可和「我的商品」同時使用。原有庫存會放在「未分區」。
 
-條碼支援 EAN-13、EAN-8 和 UPC-A。首次辨識失敗時，會以局部裁切、對比、銳利度和角度重試。效期支援西元 YYYY-MM-DD、YYYY/MM/DD、YYYY.MM.DD、YYYYMMDD、民國三位數年份加分隔符號。上傳格式為 JPG 或 PNG，檔案上限為 16 MB。燈號呈現在頁面和 API，門閂與 GPIO 尚未接線。
+條碼支援 EAN-13、EAN-8 和 UPC-A。首次辨識失敗時，會以局部裁切、對比、銳利度和角度重試。日期辨識會在必要時校正傾斜、嘗試不同方向，並為瓶身點陣印字做局部增強。效期支援西元 YYYY-MM-DD、YYYY/MM/DD、YYYY.MM.DD、YYYYMMDD、民國三位數年份加分隔符號。上傳格式為 JPG 或 PNG，檔案上限為 16 MB。燈號呈現在頁面和 API，門閂與 GPIO 尚未接線。
 
 繁體中文 OCR 模型來自 Tesseract tessdata_fast 4.1.0，英文模型沿用 Tesseract.js 的 `eng/4.0.0_best_int`。 [繁中模型](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0) · [英文模型](https://www.npmjs.com/package/@tesseract.js-data/eng)
 
@@ -45,7 +45,7 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 | API | 用途 |
 | --- | --- |
 | `POST /api/register`、`/api/login`、`/api/logout` | 帳號與登入工作階段 |
-| `POST /api/scan`、`/api/scan-dates` | multipart 的 `photo` 欄位傳圖片 |
+| `POST /api/scan`、`/api/scan-dates` | multipart 的 `photo` 欄位傳圖片。掃條碼時可加 `barcode_only=1` 跳過同張照片的日期辨識 |
 | `GET /api/products/<barcode>` | 驗證手動輸入的條碼並查商品 |
 | `GET /api/products/<barcode>/expiry-estimate` | 提供 `manufactured_on`，用已保存的期限推算，也可帶 `period` 及 `unit`（years、months 或 days）試算 |
 | `GET /api/inventory`、`/api/state`、`/api/light` | 查庫存、介面狀態與效期燈號 |

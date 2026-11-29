@@ -47,3 +47,25 @@ systemctl --user status fridge-inventory.service
 ```
 
 若系統要求管理員授權，使用 `sudo loginctl enable-linger "$USER"`。可用 `journalctl --user -u fridge-inventory.service -n 50` 查啟動日誌。這套指令用於受信任的區網測試環境。
+
+## 可選的本機日期 OCR
+
+預設使用專案附帶的 Tesseract.js。Pi 可以另外使用 Tesseract 5 執行檔，減少日期辨識的等待。安裝 Tesseract 5 後，將相同的繁中和英文辨識模型解壓到家目錄。
+
+```bash
+cd ~/barcode-demo
+mkdir -p ~/.local/share/fridge-tessdata
+for model in eng chi_tra; do
+    gzip -dc "ocr-model/$model.traineddata.gz" > "$HOME/.local/share/fridge-tessdata/$model.traineddata"
+done
+```
+
+使用 `systemctl --user edit fridge-inventory.service` 加入以下設定。將第一個路徑改成 `command -v tesseract` 顯示的完整路徑。
+
+```ini
+[Service]
+Environment=BARCODE_TESSERACT=/usr/bin/tesseract
+Environment=BARCODE_TESSDATA=%h/.local/share/fridge-tessdata
+```
+
+以 `systemctl --user restart fridge-inventory.service` 套用後，拍一張日期照片確認辨識。若本機程式出錯，網站會改用 Tesseract.js。

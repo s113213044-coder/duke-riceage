@@ -7,18 +7,19 @@ import subprocess
 import unicodedata
 from contextlib import closing
 from datetime import date
+from itertools import islice
 from pathlib import Path
 
 import click
 from flask import Flask, current_app, jsonify, render_template, request
-from PIL import Image, ImageChops, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from workflow import STORAGE_AREAS, api, connect, database, error, initialize, shelf_life, valid_barcode
 from admin import admin
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-admin-20261129-1"
+BUILD_ID = "inventory-recognition-20261129-1"
 ROOT = Path(__file__).resolve().parent
 
 
@@ -72,26 +73,101 @@ def sharpen_for_barcode(image, limit):
 def barcode_variants(image, whole):
     enhanced = sharpen_for_barcode(whole, 1700)
     yield enhanced
+    if max(image.size) > 900:
+        yield from (sharpen_for_barcode(tile, 1700) for tile in barcode_tiles(image))
+    angled = scaled(enhanced, 1300)
+    for angle in (-30, 30, 45):
+        yield rotate_image(angled, angle)
+
+
+def barcode_tiles(image):
     width, height = image.size
-    if max(width, height) > 900:
-        for x, y in ((0, 0), (0.35, 0), (0.175, 0.175), (0, 0.35), (0.35, 0.35)):
-            box = (int(x * width), int(y * height), int((x + 0.65) * width), int((y + 0.65) * height))
-            if box[0] < box[2] and box[1] < box[3]:
-                yield sharpen_for_barcode(image.crop(box), 1700)
-    # Try slanted labels in the full frame so a centered crop cannot cut the code off.
-    angled = scaled(enhanced, 1200)
-    for angle in (-30, 30):
-        yield angled.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+    for x, y in ((0.175, 0.175), (0, 0), (0.35, 0), (0, 0.35), (0.35, 0.35)):
+        left, top = int(x * width), int(y * height)
+        right = max(left + 1, int((x + 0.65) * width))
+        bottom = max(top + 1, int((y + 0.65) * height))
+        yield image.crop((left, top, right, bottom))
+
+
+def distant_barcode_variants(image):
+    # Prefer detailed tiles so a distant barcode is sampled at near-native size.
+    def detail_score(tile):
+        sample = scaled(tile, 640)
+        detail = ImageChops.difference(sample, sample.filter(ImageFilter.BoxBlur(2)))
+        return ImageStat.Stat(detail).rms[0]
+
+    tiles = sorted(barcode_tiles(image), key=detail_score, reverse=True)
+    for tile in tiles[:3]:
+        tile = scaled(tile, 2100)
+        # On an isolated label the bars form strong parallel lines. Align them
+        # before the reader samples the bars across their width.
+        angle = date_alignment(tile)
+        yield rotate_image(sharpen_for_barcode(tile, 2100), angle)
+        if abs(angle % 90 - 45) > 5:
+            yield rotate_image(tile, 45)
 
 
 def read_barcodes(image):
     whole = scaled(image, 3600)
-    codes = decoder("scan.cjs", png_bytes(whole), 15)
+    codes = decoder("scan.cjs", png_bytes(whole), 12)
     if codes != []:
         return codes
 
-    payload = [base64.b64encode(png_bytes(region)).decode("ascii") for region in barcode_variants(image, whole)]
-    return decoder("scan.cjs", json.dumps(payload).encode("ascii"), 20, "variants")
+    for variants in (barcode_variants(image, whole),
+                     distant_barcode_variants(image) if max(image.size) > 1500 else ()):
+        payload = image_batch(variants, jpeg=True)
+        if payload == b"[]":
+            continue
+        codes = decoder("scan.cjs", payload, 18, "variants")
+        if codes != []:
+            return codes
+    return []
+
+
+def image_batch(images, jpeg=False):
+    encoded = []
+    for image in images:
+        if jpeg:
+            data = io.BytesIO()
+            image.save(data, "JPEG", quality=94)
+            value = data.getvalue()
+        else:
+            value = png_bytes(image)
+        encoded.append(base64.b64encode(value).decode("ascii"))
+    return json.dumps(encoded).encode("ascii")
+
+
+def date_ocr(images, timeout, mode=None):
+    images = list(images)
+    executable = os.environ.get("BARCODE_TESSERACT")
+    if executable:
+        command = [executable, "stdin", "stdout", "--oem", "1"]
+        model_dir = os.environ.get("BARCODE_TESSDATA")
+        if model_dir:
+            command.extend(("--tessdata-dir", model_dir))
+        if mode == "dot-batch":
+            command.extend(("-l", "eng", "--psm", "7",
+                            "-c", "tessedit_char_whitelist=0123456789./:- "))
+        else:
+            command.extend(("-l", "eng+chi_tra", "--psm", "11",
+                            "-c", f"thresholding_method={2 if mode else 0}"))
+        try:
+            if len(images) == 1:
+                payload = png_bytes(images[0])
+            else:
+                pages = io.BytesIO()
+                images[0].save(pages, "TIFF", save_all=True, append_images=images[1:],
+                               compression="tiff_deflate")
+                payload = pages.getvalue()
+            result = subprocess.run(command, input=payload, capture_output=True, check=True,
+                                    timeout=timeout, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+            return result.stdout.decode("utf-8").split("\f")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            current_app.logger.warning("Local Tesseract failed, trying Tesseract.js", exc_info=True)
+    if mode:
+        return decoder("dates.cjs", image_batch(images), timeout, mode) or []
+    text = decoder("dates.cjs", png_bytes(images[0]), timeout)
+    return [] if text is None else [text]
 
 
 DATE_PATTERN = re.compile(
@@ -100,8 +176,8 @@ DATE_PATTERN = re.compile(
     r"([0-9]{1,2})(?:[ \t]*[-./月][ \t]*|[ \t]+)([0-9]{1,2}))(?![0-9])"
 )
 DATE_LABEL = re.compile(
-    r"(?P<expiry>\b(?:EXP(?:IRY|IRATION)?|BEST\s+BEFORE|USE\s+BY|BBE)\b|有效(?:期限|日期)?|到期|賞味期限)"
-    r"|(?P<made>\b(?:MFG|MFD|MANUFACTURED|PROD(?:UCTION)?)\b|製造|生產)", re.IGNORECASE
+    r"(?P<expiry>\b(?:EXP(?:IRY|IRATION)?|BEST\s+BEFORE|USE\s+BY|BBE)(?![A-Za-z])|有效(?:期限|日期)?|到期|賞味期限)"
+    r"|(?P<made>\b(?:MFG|MFD|MANUFACTURED|PROD(?:UCTION)?)(?![A-Za-z])|製造|生產)", re.IGNORECASE
 )
 MONTH_DAY = re.compile(r"(?<![0-9])([0-9]{1,2})\s*[-./月]\s*([0-9]{1,2})(?:日)?(?![0-9])")
 
@@ -163,54 +239,76 @@ def date_candidates(*texts):
     return expiry_candidates([classified_dates(text) for text in texts if text is not None])
 
 
-def read_dot_print(image, manufacture_photo):
+def rotate_image(image, angle, fill=255):
+    return image.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=fill)
+
+
+def date_alignment(image):
+    # The best-aligned text forms rows with a stronger ink projection than its
+    # tilted versions. Use a small image to estimate the angle before OCR.
+    small = scaled(image, 480)
+    ink = ImageChops.subtract(small.filter(ImageFilter.GaussianBlur(4)), small)
+    ink = ink.point(lambda value: min(255, max(0, value - 10) * 3))
+
+    def row_score(angle):
+        rotated = ink.rotate(angle, expand=True, fillcolor=0)
+        rows = list(rotated.resize((1, rotated.height), Image.Resampling.BOX).getdata())
+        strength = sum(rows)
+        return sum(value * value for value in rows) / max(1, strength)
+
+    coarse = max(range(-85, 90, 10), key=row_score)
+    return max((*range(coarse - 6, coarse + 7, 2), 0, 90), key=row_score)
+
+
+def dot_print_images(image, tight=False):
     width, height = image.size
-    if min(width, height) < 200:
-        return None
-    if max(width, height) < 2000:
-        ratio = 2000 / max(width, height)
-        image = image.resize((round(width * ratio), round(height * ratio)), Image.Resampling.LANCZOS)
-        width, height = image.size
-    # A narrow band avoids nearby batch codes and packaging graphics. Remove soft
-    # illumination before joining the small gaps between dark ink dots.
-    for left, right, top, threshold in (
-        (0.15, 0.70, 0.48, 24),
-        (0.15, 0.70, 0.48, 29),
-        (0.17, 0.65, 0.48, 24),
-        (0.15, 0.70, 0.37, 24),
-        (0.15, 0.70, 0.59, 24),
-    ):
-        box = (int(width * left), int(height * top), int(width * right), int(height * (top + 0.082)))
+    # Try the central stamp area and likely text rows, including off-center ones.
+    windows = (
+        (0.15, 0.70, 0.48, 0.562, 24, 7),
+        (0.15, 0.70, 0.48, 0.562, 29, 7),
+        (0.15, 0.70, 0.48, 0.562, 33, 7),
+        (0.19, 0.69, 0.485, 0.55, 22, 5),
+        (0.16, 0.80, 0.45, 0.53, 23, 5),
+        (0.16, 0.80, 0.54, 0.62, 23, 5),
+    )
+    if tight:
+        # Rotating a photo leaves more surrounding area in the expanded frame.
+        windows = ((0.26, 0.59, 0.49, 0.545, 30, 7),
+                   (0.26, 0.59, 0.49, 0.55, 26, 5),
+                   (0.24, 0.61, 0.49, 0.545, 30, 7))
+    for left, right, top, bottom, threshold, bridge in windows:
+        box = (int(width * left), int(height * top), int(width * right), int(height * bottom))
         strip = image.crop(box)
         detail = ImageChops.subtract(strip.filter(ImageFilter.GaussianBlur(15)), strip)
         ink = detail.point(lambda value: 0 if value > threshold else 255)
-        ink = ink.filter(ImageFilter.MinFilter(7)).filter(ImageFilter.MaxFilter(3))
-        detected = decoder("dates.cjs", png_bytes(ink), 8, "dot-print")
-        if detected:
+        if not tight:
+            # Remove small reflection and compression artifacts before joining the dots.
+            ink = ink.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+        ink = ink.filter(ImageFilter.MinFilter(bridge)).filter(ImageFilter.MaxFilter(3))
+        yield ink
+
+
+def recover_dot_dates(groups, manufacture_photo):
+    for group in groups:
+        texts = date_ocr(group, 12, "dot-batch")
+        reads = []
+        for text in texts:
             # On ink-dot dates a space or dot sometimes reads as a colon.
-            if re.fullmatch(r"\s*20[0-9]{2}[ ./:\-]+[0-9]{2}[ ./:\-]+[0-9]{2}\s*", detected):
-                detected = detected.replace(":", " ")
-            reading = classified_dates(detected, manufacture_photo)
+            if re.fullmatch(r"\s*20[0-9]{2}[ ./:\-]+[0-9]{2}[ ./:\-]+[0-9]{2}\s*", text):
+                text = text.replace(":", " ")
+            reading = classified_dates(text, manufacture_photo)
             if reading["unknown"]:
-                return reading
-    return None
+                reads.append(reading)
+        if reads:
+            return reads
+    return []
 
 
 def read_dates(image, retry=False, manufacture_photo=False):
-    image = scaled(image, 2000)
-    text = decoder("dates.cjs", png_bytes(image), 20)
-    reads = [classified_dates(text, manufacture_photo)] if text is not None else []
-    if retry and reads and not any(reads[0].values()):
-        dot_read = read_dot_print(image, manufacture_photo)
-        if dot_read:
-            reads.append(dot_read)
-    if len(reads) == 1 and (retry or any(reads[0].values())):
-        enhanced = ImageOps.autocontrast(image, cutoff=1)
-        if not any(reads[0].values()) and enhanced.height > enhanced.width:
-            enhanced = enhanced.transpose(Image.Transpose.ROTATE_90)
-        second_text = decoder("dates.cjs", png_bytes(enhanced), 20, "contrast")
-        if second_text is not None:
-            reads.append(classified_dates(second_text, manufacture_photo))
+    preview = scaled(image, 1050)
+    reads = [classified_dates(text, manufacture_photo) for text in date_ocr((preview,), 14)]
+    if retry and not any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
+        reads.extend(retry_date_reads(image, preview, manufacture_photo))
     dates, quality = expiry_candidates(reads, manufacture_photo)
     made = set().union(*(read["made"] for read in reads))
     if manufacture_photo and not made:
@@ -219,9 +317,44 @@ def read_dates(image, retry=False, manufacture_photo=False):
     labeled_expiry = set().union(*(read["expiry"] for read in reads))
     unlabeled = set().union(*(read["unknown"] for read in reads)) - made - labeled_expiry
     return dict(date_candidates=dates, date_quality=quality, manufacture_candidates=sorted(made),
-                manufacture_month_days=sorted(partial), ocr_available=text is not None,
+                manufacture_month_days=sorted(partial), ocr_available=bool(reads),
                 observed_dates=dict(expiry=sorted(labeled_expiry), manufacture=sorted(made),
                                     unlabeled=sorted(unlabeled), month_days=sorted(partial)))
+
+
+def retry_date_reads(image, preview, manufacture_photo):
+    angle = date_alignment(image)
+    straight = round(angle / 90) * 90
+    near_straight = abs(angle - straight) < 4
+    if near_straight:
+        angle = straight
+    angles = tuple((angle + turn) % 360 for turn in (0, 180, 90, 270))
+    # Full-size phone photos of an upright dot print benefit from using the
+    # original pixels when making the small line crops.
+    if near_straight and max(image.size) >= 1600 and min(image.size) >= 200:
+        turns = (0, (straight + 180) % 360) if straight == 0 else (straight % 360, (straight + 180) % 360)
+        for turn in turns:
+            oriented = scaled(rotate_image(image, turn), 2000)
+            dot_reads = recover_dot_dates((islice(dot_print_images(oriented), 3),), manufacture_photo)
+            if dot_reads:
+                return dot_reads
+    base = scaled(preview, 1100)
+    variants = (ImageOps.autocontrast(rotate_image(base, rotation), cutoff=1) for rotation in angles)
+    texts = date_ocr(variants, 18, "batch")
+    reads = [classified_dates(value, manufacture_photo) for value in texts]
+    if any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")) or min(image.size) < 200:
+        return reads
+    stamp = scaled(image, 2400)
+    if not near_straight:
+        roll = (angle + 45) % 90 - 45
+        # A short row of ink dots can still have a small residual slant.
+        crops = (crop for correction in (-1, 0, 1)
+                 for crop in dot_print_images(scaled(rotate_image(stamp, roll + correction), 2000), tight=True))
+        dot_reads = recover_dot_dates((crops,), manufacture_photo)
+        if dot_reads:
+            return reads + dot_reads
+    groups = (dot_print_images(scaled(rotate_image(stamp, rotation), 2000)) for rotation in angles)
+    return reads + recover_dot_dates(groups, manufacture_photo)
 
 
 def lookup_product(barcode):
@@ -256,7 +389,9 @@ def scan():
 
     barcode = codes[0]
     product, rule = lookup_product(barcode)
-    result = dict(barcode=barcode, shelf_life=rule, **read_dates(image))
+    result = dict(barcode=barcode, shelf_life=rule)
+    if request.form.get("barcode_only") != "1":
+        result.update(read_dates(image))
     if product is None:
         return jsonify(**result, error="product_not_found"), 404
     return jsonify(**result, name=product["name"])
