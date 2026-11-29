@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>冰箱管理後台</title>
+  <style>
+    :root { color-scheme: light; font: 100%/1.55 system-ui, sans-serif; color: #17392e; background: #edf5ef; }
+    body { margin: 0; }
+    main { width: min(calc(100% - 2rem), 85rem); margin: 1.8rem auto 3rem; }
+    header, .tools, nav, .pager { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+    header { justify-content: space-between; }
+    h1 { margin: 0; font-size: clamp(1.6rem, 5vw, 2.25rem); }
+    h2 { margin: 0; font-size: 1.25rem; }
+    a { color: #145b40; }
+    nav { margin: 1.15rem 0; }
+    nav a { text-decoration: none; padding: .35rem .65rem; border: 1px solid #a9c4b2; border-radius: .5rem; }
+    nav a[aria-current] { background: #176140; color: white; border-color: #176140; }
+    section { padding: 1rem; border: 1px solid #cfdfd4; border-radius: .8rem; background: white; }
+    .tools { justify-content: space-between; margin-bottom: .8rem; }
+    form { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+    input, button { box-sizing: border-box; padding: .45rem; border: 1px solid #829f8d; border-radius: .4rem; font: inherit; }
+    input { width: min(15rem, 64vw); }
+    button { color: white; background: #176140; cursor: pointer; }
+    .scroll { overflow: auto; border: 1px solid #cfdfd4; border-radius: .35rem; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th { background: #e5f1e9; white-space: nowrap; }
+    th, td { padding: .55rem .65rem; border-bottom: 1px solid #e4ece6; }
+    td { overflow-wrap: anywhere; }
+    td:first-child { min-width: 7rem; }
+    tr:last-child td { border-bottom: 0; }
+    tbody tr:nth-child(even) { background: #f6faf7; }
+    .pager { justify-content: space-between; margin-top: .8rem; min-height: 2rem; }
+    .empty { margin: .6rem 0; }
+    :focus-visible { outline: 3px solid #4e8968; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>冰箱管理後台</h1>
+      <a href="{{ url_for('home') }}">回冰箱首頁</a>
+    </header>
+    {% if message %}
+      <p>{{ message }}</p>
+    {% else %}
+      <p>{{ username }} · 唯讀</p>
+      <nav aria-label="資料表">
+        {% for key, view in views.items() %}
+          <a href="{{ url_for('admin.dashboard', table=key) }}"{% if selected == key %} aria-current="page"{% endif %}>{{ view[0] }}</a>
+        {% endfor %}
+      </nav>
+      <section>
+        <div class="tools">
+          <h2>{{ title }} · {{ total }} 筆</h2>
+          <form>
+            <input type="hidden" name="table" value="{{ selected }}">
+            <input name="q" aria-label="搜尋目前資料表" placeholder="搜尋這個資料表" value="{{ search }}" maxlength="120">
+            <button>搜尋</button>
+            {% if search %}<a href="{{ url_for('admin.dashboard', table=selected) }}">清除</a>{% endif %}
+          </form>
+        </div>
+        {% if data %}
+          <div class="scroll" tabindex="0" aria-label="{{ title }}">
+            <table aria-label="{{ title }}">
+              <thead><tr>{% for field, label in columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+              <tbody>
+                {% for row in data %}
+                  <tr>{% for cell in row %}<td>{{ "—" if cell is none else cell }}</td>{% endfor %}</tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% if pages > 1 %}
+            <div class="pager">
+              <span>第 {{ page }} / {{ pages }} 頁</span>
+              <div>
+                {% if page > 1 %}<a href="{{ url_for('admin.dashboard', table=selected, q=search, page=page-1) }}">上一頁</a>{% endif %}
+                {% if page < pages %}<a href="{{ url_for('admin.dashboard', table=selected, q=search, page=page+1) }}">下一頁</a>{% endif %}
+              </div>
+            </div>
+          {% endif %}
+        {% else %}
+          <p class="empty">{{ "沒有符合搜尋的資料。" if search else "目前沒有資料。" }}</p>
+        {% endif %}
+      </section>
+    {% endif %}
+  </main>
+</body>
+</html>

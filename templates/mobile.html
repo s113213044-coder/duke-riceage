@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>冰箱庫存</title>
+  <style>
+    :root { color-scheme: light; font: 100%/1.5 system-ui, sans-serif; color: #17392e; background: #edf5ef; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 35rem); margin: 1.5rem auto 3rem; }
+    h1 { margin: 0; font-size: 2.2rem; }
+    h2 { margin: 0; font-size: 1.15rem; }
+    p { margin: 0; }
+    header, .row { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+    section, #account-form { margin-top: 1rem; padding: 1rem; background: white; border: 1px solid #cfdfd4; border-radius: .9rem; }
+    .stack, form { display: grid; gap: .65rem; }
+    [hidden] { display: none !important; }
+    input, button, select { box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 2.75rem; font: inherit; }
+    input:not([type=checkbox]), select { width: 100%; padding: .45rem; color: inherit; border: 1px solid #7f9b8b; border-radius: .45rem; background: white; }
+    input[type=checkbox] { min-height: auto; }
+    button { padding: .4rem .8rem; color: white; background: #176140; border: 1px solid #176140; border-radius: .5rem; cursor: pointer; }
+    button.secondary { color: #176140; background: white; }
+    button:disabled { opacity: .63; cursor: default; }
+    #message { margin-top: .6rem; min-height: 1.5rem; }
+    #message[data-error] { color: #9c3029; }
+    #light { padding: .2rem .6rem; border-radius: .4rem; background: #e4ece6; }
+    #light[data-color="red"] { background: #fbdad9; color: #8a2621; }
+    #light[data-color="yellow"] { background: #fff1b8; color: #604400; }
+    .fridge-map { display: grid; gap: .35rem; align-items: stretch; grid-template-columns: 2fr 1fr;
+                  grid-template-areas: "freezer freezer" "upper door" "lower door"; }
+    .fridge-map button { color: #17392e; background: #e9f3ed; border-color: #adc6b8; text-align: left; }
+    .fridge-map button[aria-pressed="true"], button[aria-pressed="true"] { color: white; background: #176140; }
+    .fridge-map [data-area="freezer"] { grid-area: freezer; background: #e7f1fc; }
+    .fridge-map [data-area="upper"] { grid-area: upper; }
+    .fridge-map [data-area="lower"] { grid-area: lower; }
+    .fridge-map [data-area="door"] { grid-area: door; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: .55rem 0; border-bottom: 1px solid #e0e9e2; overflow-wrap: anywhere; }
+    li:last-child { border-bottom: 0; }
+    #date-preview { max-width: 100%; max-height: 14rem; object-fit: contain; justify-self: start; }
+    .date-result { padding: .65rem; background: #edf5ef; border-radius: .45rem; }
+    .period-inputs { display: grid; grid-template-columns: 2fr 1fr; gap: .5rem; }
+    small { display: block; }
+    :focus-visible { outline: 3px solid #497e63; outline-offset: 3px; }
+  </style>
+  <script defer src="{{ url_for('static', filename='mobile.js', v=build_id) }}"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>冰箱庫存</h1>
+      <a id="admin-link" href="{{ url_for('admin.dashboard') }}" hidden>管理後台</a>
+      <button class="secondary" id="logout" hidden>登出</button>
+    </header>
+    <p id="message" role="status" aria-live="polite"></p>
+    <form id="account-form" hidden>
+      <label for="username">帳號</label>
+      <input id="username" autocomplete="username" minlength="2" maxlength="32" required>
+      <label for="password">密碼</label>
+      <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+      <div class="row"><button value="login">登入</button><button class="secondary" value="register">建立帳號</button></div>
+    </form>
+    <div id="fridge" hidden>
+      <section class="row">
+        <span id="account"></span>
+        <strong id="light"></strong>
+      </section>
+      <section id="pending" class="stack" hidden>
+        <h2>待確認操作</h2>
+        <p id="pending-details"></p>
+        <div id="pending-actions" class="row">
+          <button id="confirm">確認</button>
+          <button class="secondary" id="cancel">取消</button>
+        </div>
+      </section>
+      <section id="check-in" class="stack">
+        <h2>掃碼入庫</h2>
+        <label for="photo">用手機拍條碼，拍完會自動辨識</label>
+        <input id="photo" type="file" accept="image/jpeg,image/png" capture="environment">
+        <button id="gallery-button" class="secondary" type="button">從相簿選條碼照片</button>
+        <input id="gallery-photo" type="file" accept="image/jpeg,image/png" hidden>
+        <details>
+          <summary>掃不到？手動輸入條碼</summary>
+          <form id="barcode-form">
+            <label for="manual-barcode">包裝上的條碼數字</label>
+            <input id="manual-barcode" inputmode="numeric" pattern="[0-9]{8}|[0-9]{12,13}" maxlength="13" required>
+            <button class="secondary">查詢條碼</button>
+          </form>
+        </details>
+        <form id="item-form" hidden>
+          <p id="product"></p>
+          <div id="new-product" class="stack" hidden>
+            <label for="name">首次建檔的商品名稱</label>
+            <input id="name" type="text" maxlength="120">
+          </div>
+          <label for="date-photo">拍攝包裝上的日期</label>
+          <input id="date-photo" type="file" accept="image/jpeg,image/png" capture="environment">
+          <img id="date-preview" alt="日期照片，可用來核對辨識結果" hidden>
+          <small id="date-scan-status" role="status"></small>
+          <label for="observed-date">核對日期</label>
+          <input id="observed-date" type="date" required>
+          <div id="candidates" class="stack" hidden>
+            <label for="date-choice">辨識到的候選日期</label>
+            <select id="date-choice"></select>
+          </div>
+          <label for="date-kind">這是什麼日期？</label>
+          <select id="date-kind" required>
+            <option value="">選擇日期類型</option>
+            <option value="manufacture">製造日期</option>
+            <option value="expiry">截止日期</option>
+          </select>
+          <div id="custom-period" class="stack" hidden>
+            <label for="period-amount">保存期限（首次設定）</label>
+            <div class="period-inputs">
+              <input id="period-amount" type="number" min="1" max="36525" step="1" inputmode="numeric">
+              <select id="period-unit" aria-label="保存期限單位">
+                <option value="years">年</option>
+                <option value="months">個月</option>
+                <option value="days">天</option>
+              </select>
+            </div>
+          </div>
+          <div class="date-result">
+            <strong>截止日期 <output id="expiry" aria-live="polite">—</output></strong>
+            <small id="estimate-info"></small>
+          </div>
+          <label for="storage-area">存放位置</label>
+          <select id="storage-area" required>
+            <option value="">選擇冰箱分區</option>
+            {% for key, label in storage_areas.items() if key != "unassigned" %}
+              <option value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+          <label><input id="private" type="checkbox"> 私人食物</label>
+          <button id="request-in" disabled>申請入庫</button>
+        </form>
+      </section>
+      <section class="stack">
+        <h2>冰箱分區</h2>
+        <div class="fridge-map" aria-label="冰箱配置">
+          {% for key, label in storage_areas.items() if key != "unassigned" %}
+            <button type="button" data-area="{{ key }}" aria-pressed="false">{{ label }} <small>0 件</small></button>
+          {% endfor %}
+        </div>
+        <div class="row">
+          <button type="button" class="secondary" data-area="all" aria-pressed="true">全部分區</button>
+          <button type="button" class="secondary" data-area="unassigned" aria-pressed="false">未分區 <small>0 件</small></button>
+        </div>
+      </section>
+      <section>
+        <div class="row">
+          <h2>目前庫存</h2>
+          <div>
+            <select id="inventory-filter" aria-label="庫存篩選">
+              <option value="all">全部庫存</option>
+              <option value="mine">我的商品</option>
+            </select>
+          </div>
+        </div>
+        <ul id="inventory"></ul>
+      </section>
+      <section>
+        <h2>操作紀錄</h2>
+        <ul id="history"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

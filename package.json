@@ -1,0 +1,8 @@
+{
+  "name": "flask-barcode-demo",
+  "private": true,
+  "dependencies": {
+    "tesseract.js": "7.0.0",
+    "zxing-wasm": "3.1.8"
+  }
+}

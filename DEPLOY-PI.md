@@ -1,0 +1,49 @@
+# 部署到 Raspberry Pi
+
+以下範例假設把專案放在使用者家目錄的 `barcode-demo`，使用支援的 Linux Node.js 22 以上版本、Python 3.10 以上及 npm。
+
+## 安裝與驗證
+
+```bash
+cd ~/barcode-demo
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+npm ci --ignore-scripts
+.venv/bin/python -m flask --app app run --host=0.0.0.0 --port=5088
+```
+
+用瀏覽器開啟 `http://PI_IP:5088/`，或用 `curl http://127.0.0.1:5088/api/health` 檢查服務。若 Python 缺少 venv 模組，請按該 Linux 發行版的方式安裝 Python venv 套件。安裝 Node.js 前先執行 `uname -m`，用和 Pi 架構相符的版本。
+
+搬遷既有網站時，可用 SQLite backup API 取得一致的 `demo.sqlite3` 副本，再用 SFTP 傳到 Pi。若 Pi 已有資料庫，先備份並確認目標，避免覆蓋兩邊各自新增的資料。
+
+## 開機自動啟動
+
+先用 `command -v node` 確認 Node.js 路徑。建立 `~/.config/systemd/user/fridge-inventory.service`，並將範例的 `/usr/bin/node` 改成實際路徑。
+
+```ini
+[Unit]
+Description=Fridge inventory website
+
+[Service]
+Type=simple
+WorkingDirectory=%h/barcode-demo
+Environment=BARCODE_NODE=/usr/bin/node
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=%h/barcode-demo/.venv/bin/python -m flask --app app run --host=0.0.0.0 --port=5088
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now fridge-inventory.service
+loginctl enable-linger "$USER"
+systemctl --user status fridge-inventory.service
+```
+
+若系統要求管理員授權，使用 `sudo loginctl enable-linger "$USER"`。可用 `journalctl --user -u fridge-inventory.service -n 50` 查啟動日誌。這套指令用於受信任的區網測試環境。

@@ -1,0 +1,65 @@
+# 手機掃碼與冰箱庫存
+
+[開發日誌](DEVLOG.md) · [Raspberry Pi 部署](DEPLOY-PI.md) · [門閂安裝構想](docs/fridge-latch-concept.png) · [QR 開門流程示範（MP4）](docs/fridge-qr-unlock-demo.mp4)
+
+## Windows 啟動
+
+若舊版 Flask 正在執行，先到原本的命令視窗按 Ctrl+C。在專案目錄雙擊 `start.cmd`，或輸入以下指令。安裝依賴需要 Python 3.10 以上及 Node.js 22 以上。
+
+```cmd
+python -m pip install -r requirements.txt
+npm ci --ignore-scripts
+python -m flask --app app run --host=0.0.0.0 --port=5088
+```
+
+電腦通常可開啟 `http://127.0.0.1:5088/`。如果舊服務仍佔用 5088，`start.cmd` 會使用下一個可用埠。以視窗列出的最新網址為準。手機與電腦連同一個可信任的 Wi-Fi，使用同一視窗列出的區網網址。若 Windows 防火牆詢問，只允許私人網路。這個原型在區網使用 HTTP，請用測試專用密碼，服務用完後在啟動視窗按 Ctrl+C。
+
+## 手機操作
+
+1. 建立帳號或登入。
+2. 用手機拍條碼或從相簿選擇照片，頁面會自動辨識。拍攝時包含完整條紋及左右留白。掃不到時，可以直接輸入條碼下方的數字。若是新商品，輸入品名。
+3. 拍攝包裝上的日期，或直接在「核對日期」欄位輸入。辨識到唯一日期時會自動填入，辨識到多個日期時可挑選。拍完可在同一欄修正，再選擇它是製造日期或截止日期。
+4. 選擇存放位置與私人或共用，再按「申請入庫」。待確認畫面中按「確認入庫」才會寫入商品及庫存。按「取消」會保留原庫存。
+5. 在庫存清單按「申請取出」，再按「確認取出」。其他帳號無法取出私人食物。每次只能有一筆待確認操作，可以登入原帳號繼續或取消。
+
+同一種商品用同一條碼，每件食物有獨立的庫存編號。操作紀錄會列出操作者和時間。所有登入帳號可看共用食物的紀錄，私人食物的紀錄僅在操作者自己的帳號顯示。首頁也會顯示效期燈號。依台北日期，剩 0 到 2 天為黃燈，過了效期日為紅燈，紅燈優先。畫面會定期重新讀取，服務重啟後也會依當天日期與現有庫存重新計算。
+
+### 從製造日期推算有效期限
+
+1. 第一次使用某個商品時，拍完並核對日期，再選「製造日期」或「截止日期」。若選截止日期，畫面會直接使用該日期。
+2. 若選製造日期，輸入包裝標示的保存期限（年、月或天）。頁面會自動計算截止日期，確認入庫後會記住該條碼的保存期限。
+3. 下次掃到同一條碼，只需拍攝日期。辨識到明確的截止日期標示時會直接填入；只有日期數字或製造日期時，會按已保存的期限推算，仍可修正日期或日期類型。例：製造日 2026-11-27，保存一年，截止日是 2027-11-27。
+
+在「目前庫存」切換「我的商品」，可以查看目前仍在庫、由自己登錄的私人和共用食物。預先匯入的共用示範資料仍可在「全部庫存」查看。
+
+「冰箱分區」可依冷凍室、冷藏上層、冷藏下層或門架篩選庫存，也可和「我的商品」同時使用。原有庫存會放在「未分區」。
+
+條碼支援 EAN-13、EAN-8 和 UPC-A。首次辨識失敗時，會以局部裁切、對比、銳利度和角度重試。效期支援西元 YYYY-MM-DD、YYYY/MM/DD、YYYY.MM.DD、YYYYMMDD、民國三位數年份加分隔符號。上傳格式為 JPG 或 PNG，檔案上限為 16 MB。燈號呈現在頁面和 API，門閂與 GPIO 尚未接線。
+
+繁體中文 OCR 模型來自 Tesseract tessdata_fast 4.1.0，英文模型沿用 Tesseract.js 的 `eng/4.0.0_best_int`。 [繁中模型](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0) · [英文模型](https://www.npmjs.com/package/@tesseract.js-data/eng)
+
+## 示範資料與 API
+
+`sample-ean13.png` 是條碼 4711234567899 的測試圖片。可用它練習新商品建檔，或在啟動前執行 `python -m flask --app app seed-demo` 預先加入示範鮮奶及兩筆共用庫存。已存在的 `demo.sqlite3` 可以直接使用，原有庫存會列為共用。
+
+| API | 用途 |
+| --- | --- |
+| `POST /api/register`、`/api/login`、`/api/logout` | 帳號與登入工作階段 |
+| `POST /api/scan`、`/api/scan-dates` | multipart 的 `photo` 欄位傳圖片 |
+| `GET /api/products/<barcode>` | 驗證手動輸入的條碼並查商品 |
+| `GET /api/products/<barcode>/expiry-estimate` | 提供 `manufactured_on`，用已保存的期限推算，也可帶 `period` 及 `unit`（years、months 或 days）試算 |
+| `GET /api/inventory`、`/api/state`、`/api/light` | 查庫存、介面狀態與效期燈號 |
+| `POST /api/operations` | 申請；帶 `action`（in/out）及 32 位小寫十六進位 `request_id` |
+| `POST /api/operations/<operation_id>/confirm` 或 `/cancel` | 以 JSON 送出確認或取消，重送同一動作不會重複異動 |
+
+申請入庫另需 `barcode`、`expiry_date`（YYYY-MM-DD），並可帶 `private` 布林值、新商品的 `name` 與 `storage_area`（freezer、upper、lower、door 或 unassigned）。申請取出需帶 `inventory_id`。除註冊和登入外，各 API 需帶登入後的工作階段 Cookie。
+
+## 管理後台
+
+登入管理員帳號後，從首頁點「管理後台」，或直接開 `/admin/`。可唯讀查詢商品、庫存（含已取出）、帳號、操作紀錄、製造日期與保存期限。帳號表僅顯示編號、帳號和角色。後台不提供密碼雜湊或系統簽章金鑰。
+
+在同一個專案與資料庫環境下，使用以下指令授權已存在的網站帳號。加上 `--revoke` 可撤銷後台權限。
+
+```bash
+python -m flask --app app admin access "網站帳號"
+```
