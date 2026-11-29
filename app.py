@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import os
@@ -11,15 +12,15 @@ from itertools import islice
 from pathlib import Path
 
 import click
-from flask import Flask, abort, current_app, jsonify, render_template, request, send_file
+from flask import Flask, abort, current_app, jsonify, render_template, request, send_file, session
 from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
-from workflow import STORAGE_AREAS, api, connect, database, error, initialize, shelf_life, valid_barcode
+from workflow import STORAGE_AREAS, api, connect, database, date_scan_signature, error, initialize, shelf_life, valid_barcode
 from admin import admin
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-live-scan-20261129-1"
+BUILD_ID = "inventory-feedback-20261129-1"
 ROOT = Path(__file__).resolve().parent
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),
@@ -406,9 +407,55 @@ def scan_dates():
     image, failure = read_photo()
     if failure is not None:
         return failure
-    result = read_dates(image, retry=True, manufacture_photo=request.form.get("kind") == "manufacture")
+    barcode = request.form.get("barcode", "")
+    kind = "manufacture" if request.form.get("kind") == "manufacture" else "expiry"
+    account_id = session["account_id"]
+    image_hash = None
+    saved = None
+    if valid_barcode(barcode):
+        fingerprint = hashlib.sha256(f"{image.width}x{image.height}:".encode())
+        fingerprint.update(image.tobytes())
+        image_hash = fingerprint.hexdigest()
+        with database() as db:
+            saved = db.execute(
+                """SELECT feedback.corrected FROM operation_date_feedback AS feedback
+                   JOIN operations AS op USING (operation_id)
+                   WHERE feedback.image_hash = ? AND op.account_id = ? AND op.barcode = ?
+                     AND op.status = 'confirmed' AND feedback.kind = ?
+                   ORDER BY op.finished_at DESC, feedback.rowid DESC LIMIT 1""",
+                (image_hash, account_id, barcode, kind),
+            ).fetchone()
+    if saved:
+        value = saved["corrected"]
+        read = {"expiry": [], "manufacture": [], "unlabeled": [], "month_days": []}
+        read[kind] = [value]
+        result = dict(observed_dates=read, date_candidates=read["expiry"],
+                      manufacture_candidates=read["manufacture"], manufacture_month_days=[],
+                      date_quality="review", ocr_available=True, from_correction=True)
+    else:
+        result = read_dates(image, retry=True, manufacture_photo=kind == "manufacture")
     if not result["ocr_available"]:
         return error("ocr_unavailable", 503)
+    if image_hash and any(result["observed_dates"][key] for key in ("expiry", "manufacture", "unlabeled")):
+        if not saved:
+            observed = result["observed_dates"]
+            with database() as db:
+                for date_kind in ("expiry", "manufacture"):
+                    candidates = observed[date_kind] or observed["unlabeled"]
+                    if len(candidates) != 1:
+                        continue
+                    match = db.execute(
+                        """SELECT 1 FROM operation_date_feedback AS feedback
+                           JOIN operations AS op USING (operation_id)
+                           WHERE op.account_id = ? AND op.barcode = ? AND op.status = 'confirmed'
+                             AND feedback.kind = ? AND feedback.recognized = ? LIMIT 1""",
+                        (account_id, barcode, date_kind, candidates[0]),
+                    ).fetchone()
+                    if match:
+                        result.setdefault("date_review_kinds", []).append(date_kind)
+        result["date_scan_token"] = date_scan_signature().dumps(
+            dict(account=account_id, barcode=barcode, image=image_hash, dates=result["observed_dates"])
+        )
     return jsonify(result)
 
 

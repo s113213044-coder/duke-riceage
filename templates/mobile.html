@@ -39,6 +39,9 @@
     li:last-child { border-bottom: 0; }
     #date-preview { max-width: 100%; max-height: 14rem; object-fit: contain; justify-self: start; }
     .date-result { padding: .65rem; background: #edf5ef; border-radius: .45rem; }
+    dialog { width: min(calc(100% - 3rem), 24rem); padding: 1.1rem; color: #17392e; border: 1px solid #cfdfd4; border-radius: .9rem; }
+    dialog::backdrop { background: rgb(18 40 30 / .55); }
+    #pending-error { color: #9c3029; }
     .period-inputs { display: grid; grid-template-columns: 2fr 1fr; gap: .5rem; }
     small { display: block; }
     #scan-video { width: 100%; max-height: 55vh; object-fit: contain; background: #132921; border-radius: .5rem; }
@@ -67,14 +70,18 @@
         <span id="account"></span>
         <strong id="light"></strong>
       </section>
-      <section id="pending" class="stack" hidden>
-        <h2>待確認操作</h2>
-        <p id="pending-details"></p>
-        <div id="pending-actions" class="row">
-          <button id="confirm">確認</button>
-          <button class="secondary" id="cancel">取消</button>
+      <p id="pending" hidden>另一個帳號正在操作。</p>
+      <dialog id="pending-dialog" aria-labelledby="pending-title">
+        <div class="stack">
+          <h2 id="pending-title">待確認操作</h2>
+          <p id="pending-details"></p>
+          <p id="pending-error" role="status"></p>
+          <div class="row">
+            <button class="secondary" id="cancel" autofocus>取消</button>
+            <button id="confirm">確認</button>
+          </div>
         </div>
-      </section>
+      </dialog>
       <section id="check-in" class="stack">
         <h2>掃碼入庫</h2>
         <button id="start-live-scan" type="button"
@@ -116,9 +123,8 @@
           </div>
           <label for="date-kind">這是什麼日期？</label>
           <select id="date-kind" required>
-            <option value="">選擇日期類型</option>
+            <option value="expiry" selected>有效日期</option>
             <option value="manufacture">製造日期</option>
-            <option value="expiry">截止日期</option>
           </select>
           <div id="custom-period" class="stack" hidden>
             <label for="period-amount">保存期限（首次設定）</label>

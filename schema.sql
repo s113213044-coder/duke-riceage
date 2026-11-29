@@ -80,3 +80,12 @@ WHERE NOT EXISTS (
     WHERE operations.inventory_id = inventory.inventory_id
       AND action = 'out' AND status = 'confirmed'
 );
+CREATE TABLE IF NOT EXISTS operation_date_feedback (
+    operation_id TEXT PRIMARY KEY REFERENCES operations(operation_id),
+    image_hash TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('expiry', 'manufacture')),
+    recognized TEXT NOT NULL,
+    corrected TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS operation_date_feedback_image ON operation_date_feedback(image_hash);

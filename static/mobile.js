@@ -22,6 +22,9 @@ let estimateRevision = 0;
 let estimateTimer;
 let dateScanRevision = 0;
 let scanningDate = false;
+let dateScanToken;
+const pendingDialog = byId("pending-dialog");
+pendingDialog.addEventListener("cancel", event => event.preventDefault());
 const areaButtons = [...document.querySelectorAll("[data-area]")];
 const errors = {
   invalid_credentials: "帳號或密碼不正確。",
@@ -54,6 +57,7 @@ function show(text, isError = false) {
   const message = byId("message");
   message.textContent = text;
   message.toggleAttribute("data-error", isError);
+  if (pendingDialog.open) byId("pending-error").textContent = isError ? text : "";
 }
 
 async function api(path, options = {}) {
@@ -141,14 +145,20 @@ function render(state) {
   const light = byId("light");
   light.dataset.color = state.light.color;
   light.textContent = { red: "紅燈 · 有食物逾期", yellow: "黃燈 · 有食物即將到期", off: "無效期警示" }[state.light.color];
-  byId("pending").hidden = !state.busy;
-  byId("pending-actions").hidden = !state.pending;
   const op = state.pending;
+  byId("pending").hidden = !state.busy || Boolean(op);
   byId("pending-details").textContent = op
     ? (op.action === "in" ? "入庫 " : "取出 ") + op.name + " · " + state.storage_areas[op.storage_area] +
       (op.expiry_date ? " · " + op.expiry_date : "")
-    : "另一個帳號正在操作。";
+    : "";
   byId("confirm").textContent = op?.action === "in" ? "確認入庫" : "確認取出";
+  if (op && !pendingDialog.open) {
+    stopLiveScan();
+    byId("pending-error").textContent = "";
+    pendingDialog.showModal();
+  } else if (!op && pendingDialog.open) {
+    pendingDialog.close();
+  }
   byId("check-in").hidden = state.busy;
   renderItems(state.items);
   const history = byId("history");
@@ -168,6 +178,7 @@ function render(state) {
 }
 
 function signedOut() {
+  if (pendingDialog.open) pendingDialog.close();
   current = null;
   stopLiveScan();
   clearItem();
@@ -311,6 +322,7 @@ function showCandidates() {
 }
 
 function readDateResult(result) {
+  dateScanToken = result.date_scan_token;
   const datesFromApi = result.date_candidates || [];
   const manufactured = result.manufacture_candidates || [];
   detectedDates = result.observed_dates || {
@@ -319,14 +331,17 @@ function readDateResult(result) {
     month_days: result.manufacture_month_days || [],
   };
   dateEdited = false;
-  if (shelfLife && !kindPicked) {
-    dateKind.value = detectedDates?.expiry.length ? "expiry" : "manufacture";
+  if (!kindPicked) {
+    dateKind.value = !detectedDates.expiry.length && (detectedDates.manufacture.length || shelfLife)
+      ? "manufacture" : "expiry";
   }
   const dates = showCandidates();
   updateDateResult();
   const status = dateScanStatus;
   if (dates.length) {
-    status.textContent = dates.length === 1 ? "已填入 " + dates[0] + "，請核對。" : "讀到多個日期，請選擇或修正。";
+    status.textContent = result.from_correction ? "已帶入這張照片上次確認的日期，請核對。"
+      : result.date_review_kinds?.includes(dateKind.value) ? "這個辨識結果曾被修正，請仔細核對包裝。"
+      : dates.length === 1 ? "已填入 " + dates[0] + "，請核對。" : "讀到多個日期，請選擇或修正。";
   } else if (detectedDates?.month_days.length) {
     status.textContent = "讀到月日 " + detectedDates.month_days.join("、") + "，請補上完整日期。";
   } else {
@@ -373,6 +388,7 @@ function clearItem() {
   selection = null;
   shelfLife = null;
   detectedDates = null;
+  dateScanToken = undefined;
   dateEdited = false;
   kindPicked = false;
   showCandidates();
@@ -570,6 +586,7 @@ datePhoto.addEventListener("change", async () => {
   const revision = ++dateScanRevision;
   const kind = dateKind.value;
   const status = dateScanStatus;
+  dateScanToken = undefined;
   setDatePreview(file);
   scanningDate = true;
   ++estimateRevision;
@@ -577,7 +594,7 @@ datePhoto.addEventListener("change", async () => {
   showDateResult();
   status.textContent = "正在辨識日期…";
   try {
-    const result = await upload("/scan-dates", file, [], { kind });
+    const result = await upload("/scan-dates", file, [], { kind, barcode: selection.barcode });
     if (revision !== dateScanRevision) return;
     scanningDate = false;
     readDateResult(result);
@@ -600,6 +617,7 @@ itemForm.addEventListener("submit", (event) => {
       storage_area: byId("storage-area").value,
       manufactured_on: manufactured, remember_shelf_life: Boolean(period),
       shelf_life_period: period,
+      date_scan_token: dateScanToken,
     });
     clearItem();
     await refresh();

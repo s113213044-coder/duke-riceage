@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, jsonify, request, session
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -58,6 +59,29 @@ def error(code, status):
 def json_data():
     data = request.get_json(silent=True)
     return data if isinstance(data, dict) else {}
+
+
+def date_scan_signature():
+    return URLSafeTimedSerializer(current_app.secret_key, salt="date-photo-feedback")
+
+
+def store_date_feedback(db, operation_id, account_id, item, data):
+    token = data.get("date_scan_token")
+    if not isinstance(token, str) or len(token) > 4096:
+        return
+    try:
+        scan = date_scan_signature().loads(token, max_age=86400)
+    except BadData:
+        return
+    if scan["account"] != account_id or scan["barcode"] != item["barcode"]:
+        return
+    kind = "manufacture" if item["manufactured_on"] else "expiry"
+    corrected = item["manufactured_on"] or item["expiry_date"]
+    dates = scan["dates"]
+    preferred = dates[kind] or dates["unlabeled"]
+    if preferred and corrected not in preferred:
+        db.execute("INSERT INTO operation_date_feedback VALUES (?, ?, ?, ?, ?)",
+                   (operation_id, scan["image"], kind, ",".join(preferred), corrected))
 
 
 def valid_barcode(barcode):
@@ -351,6 +375,8 @@ def begin_operation():
         if action == "in" and item["manufactured_on"]:
             db.execute("INSERT INTO operation_manufacture VALUES (?, ?, ?, ?, ?)",
                        (key, item["manufactured_on"], item["remember"], item["period"], item["unit"]))
+        if action == "in":
+            store_date_feedback(db, key, account_id, item, data)
         return jsonify(dict(db.execute("SELECT * FROM operations WHERE operation_id = ?", (key,)).fetchone())), 201
 
 
