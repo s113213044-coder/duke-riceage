@@ -89,3 +89,17 @@ CREATE TABLE IF NOT EXISTS operation_date_feedback (
 );
 
 CREATE INDEX IF NOT EXISTS operation_date_feedback_image ON operation_date_feedback(image_hash);
+
+CREATE TABLE IF NOT EXISTS account_passkeys (
+    credential_id BLOB PRIMARY KEY NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    public_key BLOB NOT NULL,
+    sign_count INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+    challenge_id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    challenge BLOB NOT NULL,
+    expires_at INTEGER NOT NULL
+);

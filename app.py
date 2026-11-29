@@ -18,9 +18,14 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 from workflow import STORAGE_AREAS, api, connect, database, date_scan_signature, error, initialize, shelf_life, valid_barcode
 from admin import admin
 
+try:
+    from passkeys import passkeys
+except ImportError:
+    passkeys = None
+
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-feedback-20261129-1"
+BUILD_ID = "inventory-passkeys-20261129-1"
 ROOT = Path(__file__).resolve().parent
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),
@@ -465,8 +470,15 @@ def create_app(db_path=None):
     app.config.update(MAX_CONTENT_LENGTH=16 * 1024 * 1024, SESSION_COOKIE_SAMESITE="Strict")
     db_path = db_path or os.environ.get("BARCODE_DB") or ROOT / "demo.sqlite3"
     app.config.update(DATABASE=db_path, SECRET_KEY=initialize(db_path))
+    app.config["PASSKEY_ORIGIN"] = (
+        os.environ.get("BARCODE_PASSKEY_ORIGIN", "https://carrotlsa.duckdns.org:8443") if passkeys else ""
+    )
     app.register_blueprint(api)
     app.register_blueprint(admin)
+    if passkeys:
+        app.register_blueprint(passkeys)
+    else:
+        app.logger.warning("Passkey dependencies are unavailable; password login remains available.")
 
     @app.cli.command("seed-demo")
     def seed_demo():
@@ -484,7 +496,8 @@ def create_app(db_path=None):
 
     @app.get("/")
     def home():
-        return render_template("mobile.html", storage_areas=STORAGE_AREAS, build_id=BUILD_ID)
+        return render_template("mobile.html", storage_areas=STORAGE_AREAS, build_id=BUILD_ID,
+                               passkey_origin=app.config["PASSKEY_ORIGIN"])
 
     @app.get("/camera-scanner/<asset>")
     def camera_scanner_asset(asset):

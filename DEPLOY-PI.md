@@ -82,3 +82,7 @@ tailscale serve status
 如果 Serve 要求權限，可在 Pi 上以 `sudo` 執行第一行。若 Tailscale 提示啟用 HTTPS，請用管理 tailnet 的帳號完成提示。手機連上同一個 Tailscale 網路後，以瀏覽器開啟 Serve 顯示的 HTTPS 網址並允許相機。原本的 HTTP 網址可繼續使用拍照辨識。
 
 [Tailscale Serve 說明](https://tailscale.com/docs/features/tailscale-serve)
+
+## 通行密鑰
+
+通行密鑰只在 `BARCODE_PASSKEY_ORIGIN` 指定的網站來源顯示。預設為 `https://carrotlsa.duckdns.org:8443`。如果變更部署，將完整 HTTPS 網址（含非預設連接埠、不加結尾斜線）設定到服務環境變數，再重新啟動。更換網域後，使用者應先用帳密登入，再為新網域設定通行密鑰。

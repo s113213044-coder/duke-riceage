@@ -28,6 +28,10 @@ pendingDialog.addEventListener("cancel", event => event.preventDefault());
 const areaButtons = [...document.querySelectorAll("[data-area]")];
 const errors = {
   invalid_credentials: "帳號或密碼不正確。",
+  passkey_origin: "請從支援通行密鑰的 HTTPS 網址開啟網站。",
+  passkey_verification: "通行密鑰驗證失敗，請重試或使用帳密登入。",
+  passkey_exists: "這把通行密鑰已設定。",
+  passkey_cancelled: "通行密鑰操作未完成，可以重新嘗試。",
   invalid_username: "請輸入 2 到 32 字的帳號，可用文字、數字、底線、點或連字號。",
   invalid_password: "密碼長度需為 8 到 128 字。",
   username_taken: "這個帳號已存在，請登入或換個名稱。",
@@ -179,6 +183,8 @@ function render(state) {
 
 function signedOut() {
   if (pendingDialog.open) pendingDialog.close();
+  passkeySettings.open = false;
+  byId("passkey-form").reset();
   current = null;
   stopLiveScan();
   clearItem();
@@ -232,6 +238,82 @@ byId("logout").addEventListener("click", () => run(async () => {
   signedOut();
   show("");
 }));
+
+const passkeyLogin = byId("passkey-login");
+const passkeySettings = byId("passkey-settings");
+const passkeysAvailable = window.isSecureContext && Boolean(window.PublicKeyCredential)
+  && location.origin === byId("app").dataset.passkeyOrigin;
+passkeyLogin.hidden = passkeySettings.hidden = !passkeysAvailable;
+
+function decodePasskeyBytes(value) {
+  return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0));
+}
+
+function encodePasskeyBytes(value) {
+  return btoa(Array.from(new Uint8Array(value), char => String.fromCharCode(char)).join(""))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodePasskeyOptions(options) {
+  options.challenge = decodePasskeyBytes(options.challenge);
+  if (options.user) options.user.id = decodePasskeyBytes(options.user.id);
+  for (const list of [options.allowCredentials || [], options.excludeCredentials || []]) {
+    for (const credential of list) credential.id = decodePasskeyBytes(credential.id);
+  }
+  return options;
+}
+
+async function usePasskey(action, input = {}) {
+  const options = await post("/passkeys/" + action + "/options", input);
+  let credential;
+  try {
+    const request = { publicKey: decodePasskeyOptions(options) };
+    credential = action === "register" ? await navigator.credentials.create(request)
+      : await navigator.credentials.get(request);
+  } catch (error) {
+    throw new Error(errors.passkey_cancelled, { cause: "passkey_cancelled" });
+  }
+  if (!credential) throw new Error(errors.passkey_cancelled, { cause: "passkey_cancelled" });
+  const response = {};
+  for (const field of ["attestationObject", "clientDataJSON", "authenticatorData", "signature", "userHandle"]) {
+    if (credential.response[field]) response[field] = encodePasskeyBytes(credential.response[field]);
+  }
+  return post("/passkeys/" + action + "/verify", {
+    id: credential.id, type: credential.type, rawId: encodePasskeyBytes(credential.rawId), response,
+  });
+}
+
+passkeyLogin.addEventListener("click", () => run(async () => {
+  await usePasskey("login");
+  await refresh();
+  show("");
+}, "正在使用通行密鑰登入…"));
+
+byId("passkey-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (loading) return;
+  const password = byId("passkey-password").value;
+  const remove = event.submitter?.value === "remove";
+  const form = event.currentTarget;
+  form.reset();
+  if (remove && !window.confirm("撤銷這個帳號的所有通行密鑰？之後仍可用帳密登入。")) return;
+  const buttons = form.querySelectorAll("button");
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    await run(async () => {
+      if (remove) {
+        await post("/passkeys/remove", { password });
+        show("已撤銷這個帳號的所有通行密鑰。");
+      } else {
+        await usePasskey("register", { password });
+        passkeySettings.open = false;
+        show("通行密鑰已設定。下次可用它登入。");
+      }
+    });
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+  }
+});
 
 const observedDate = byId("observed-date");
 const dateKind = byId("date-kind");

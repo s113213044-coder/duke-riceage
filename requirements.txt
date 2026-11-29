@@ -1,3 +1,4 @@
 Flask>=3.1,<4
 Pillow>=11,<13
 tzdata
+webauthn==3.0.1

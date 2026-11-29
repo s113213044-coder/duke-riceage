@@ -51,7 +51,7 @@
   <script defer src="{{ url_for('static', filename='mobile.js', v=build_id) }}"></script>
 </head>
 <body>
-  <main>
+  <main id="app" data-passkey-origin="{{ passkey_origin }}">
     <header>
       <h1>冰箱庫存</h1>
       <a id="admin-link" href="{{ url_for('admin.dashboard') }}" hidden>管理後台</a>
@@ -64,11 +64,23 @@
       <label for="password">密碼</label>
       <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
       <div class="row"><button value="login">登入</button><button class="secondary" value="register">建立帳號</button></div>
+      <button class="secondary" type="button" id="passkey-login" hidden>使用通行密鑰登入</button>
     </form>
     <div id="fridge" hidden>
       <section class="row">
         <span id="account"></span>
         <strong id="light"></strong>
+        <details id="passkey-settings" hidden>
+          <summary>設定通行密鑰（Face ID）</summary>
+          <form id="passkey-form" class="stack">
+            <label for="passkey-password">確認帳號密碼</label>
+            <input type="password" id="passkey-password" required maxlength="128" autocomplete="current-password">
+            <div class="row">
+              <button value="add">新增通行密鑰</button>
+              <button class="secondary" value="remove">撤銷全部通行密鑰</button>
+            </div>
+          </form>
+        </details>
       </section>
       <p id="pending" hidden>另一個帳號正在操作。</p>
       <dialog id="pending-dialog" aria-labelledby="pending-title">
