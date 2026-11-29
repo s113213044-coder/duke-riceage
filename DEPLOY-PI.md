@@ -69,3 +69,16 @@ Environment=BARCODE_TESSDATA=%h/.local/share/fridge-tessdata
 ```
 
 以 `systemctl --user restart fridge-inventory.service` 套用後，拍一張日期照片確認辨識。若本機程式出錯，網站會改用 Tesseract.js。
+
+## 手機即時相機
+
+手機瀏覽器需要 HTTPS 才能取得即時影像。Pi 已連到 Tailscale 時，可在 Pi 上用 Serve 為同一個 Flask 網站提供 HTTPS。
+
+```bash
+tailscale serve --bg http://127.0.0.1:5088
+tailscale serve status
+```
+
+如果 Serve 要求權限，可在 Pi 上以 `sudo` 執行第一行。若 Tailscale 提示啟用 HTTPS，請用管理 tailnet 的帳號完成提示。手機連上同一個 Tailscale 網路後，以瀏覽器開啟 Serve 顯示的 HTTPS 網址並允許相機。原本的 HTTP 網址可繼續使用拍照辨識。
+
+[Tailscale Serve 說明](https://tailscale.com/docs/features/tailscale-serve)

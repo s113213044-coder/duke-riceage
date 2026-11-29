@@ -169,6 +169,7 @@ function render(state) {
 
 function signedOut() {
   current = null;
+  stopLiveScan();
   clearItem();
   byId("inventory-filter").value = "all";
   selectedArea = "all";
@@ -382,6 +383,7 @@ function scanFile(input) {
   const file = input.files[0];
   input.value = "";
   if (!file) return;
+  stopLiveScan();
   run(async () => {
     clearItem();
     await setProduct(await upload("/scan", file, ["product_not_found"], { barcode_only: "1" }));
@@ -393,15 +395,172 @@ photo.addEventListener("change", () => scanFile(photo));
 gallery.addEventListener("change", () => scanFile(gallery));
 byId("gallery-button").addEventListener("click", () => gallery.click());
 
+async function loadProductByBarcode(barcode) {
+  clearItem();
+  const result = await api("/products/" + encodeURIComponent(barcode), { acceptError: ["product_not_found"] });
+  setProduct(result);
+}
+
 byId("barcode-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  stopLiveScan();
   const barcode = byId("manual-barcode").value;
-  run(async () => {
-    clearItem();
-    const result = await api("/products/" + encodeURIComponent(barcode), { acceptError: ["product_not_found"] });
-    await setProduct(result);
-  }, "正在查詢商品…");
+  run(() => loadProductByBarcode(barcode), "正在查詢商品…");
 });
+
+const liveScanButton = byId("start-live-scan");
+const liveScanPanel = byId("live-scan-panel");
+const liveScanStatus = byId("live-scan-status");
+const liveVideo = byId("scan-video");
+const liveFormats = ["EAN-13", "EAN-8", "UPC-A"];
+let liveScan;
+let readerPromise;
+
+function showLiveScanStatus(message = "", error = false) {
+  if (liveScanStatus.textContent !== message) liveScanStatus.textContent = message;
+  liveScanStatus.hidden = !message;
+  liveScanStatus.toggleAttribute("data-error", error);
+}
+
+function stopLiveScan() {
+  if (liveScan) {
+    const { stream, timer } = liveScan;
+    liveScan = null;
+    clearTimeout(timer);
+    stream?.getTracks().forEach(track => track.stop());
+  }
+  liveVideo.srcObject = null;
+  liveScanButton.disabled = false;
+  liveScanButton.setAttribute("aria-expanded", "false");
+  liveScanPanel.hidden = true;
+  showLiveScanStatus();
+}
+
+function loadLiveReader() {
+  if (!readerPromise) {
+    readerPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = liveScanButton.dataset.reader;
+      script.onload = () => {
+        script.remove();
+        resolve(window.ZXingWASM);
+      };
+      script.onerror = () => {
+        script.remove();
+        reject(new Error("scanner_load_failed"));
+      };
+      document.head.append(script);
+    }).then(async reader => {
+      await reader.prepareZXingModule({
+        overrides: { locateFile: () => liveScanButton.dataset.wasm },
+        fireImmediately: true,
+      });
+      return reader;
+    }).catch(error => {
+      readerPromise = null;
+      throw error;
+    });
+  }
+  return readerPromise;
+}
+
+function liveScanError(error) {
+  stopLiveScan();
+  if (error.name === "NotAllowedError") {
+    showLiveScanStatus("請在瀏覽器允許使用相機，再重新開啟鏡頭。", true);
+  } else if (error.name === "NotFoundError" || error.name === "NotReadableError") {
+    showLiveScanStatus("無法啟動相機。請確認相機可用，或改用拍照辨識。", true);
+  } else {
+    showLiveScanStatus("即時掃碼暫時無法使用。請重試，或改用拍照辨識。", true);
+  }
+}
+
+async function scanLiveFrame(scan, reader, context) {
+  if (liveScan !== scan) return;
+  try {
+    const { videoWidth, videoHeight } = liveVideo;
+    if (!loading && liveVideo.readyState >= 2 && videoWidth && videoHeight) {
+      const width = Math.round(videoWidth * 0.88);
+      const height = Math.round(videoHeight * 0.74);
+      const scale = Math.min(1, 960 / Math.max(width, height));
+      const outputWidth = Math.max(1, Math.round(width * scale));
+      const outputHeight = Math.max(1, Math.round(height * scale));
+      if (context.canvas.width !== outputWidth || context.canvas.height !== outputHeight) {
+        context.canvas.width = outputWidth;
+        context.canvas.height = outputHeight;
+      }
+      context.drawImage(liveVideo, (videoWidth - width) / 2, (videoHeight - height) / 2,
+        width, height, 0, 0, outputWidth, outputHeight);
+      const hits = await reader.readBarcodes(context.getImageData(0, 0, outputWidth, outputHeight), {
+        formats: liveFormats, maxNumberOfSymbols: 2, tryRotate: true, tryHarder: true,
+      });
+      if (liveScan !== scan) return;
+      const codes = new Set(hits.map(hit => hit.text)
+        .filter(code => /^(?:[0-9]{8}|[0-9]{12,13})$/.test(code))
+        .map(code => code.length === 12 ? code.padStart(13, "0") : code));
+      const barcode = codes.size === 1 ? codes.values().next().value : null;
+      if (barcode && scan.previous === barcode && !loading) {
+        stopLiveScan();
+        byId("manual-barcode").value = barcode;
+        showLiveScanStatus("已讀取條碼 " + barcode);
+        await run(async () => {
+          await loadProductByBarcode(barcode);
+          itemForm.scrollIntoView({ block: "nearest" });
+        }, "正在查詢商品…");
+        return;
+      }
+      scan.previous = barcode;
+      showLiveScanStatus(codes.size > 1 ? "請把一個商品的條碼對準畫面中央。" : "把條碼對準畫面中央。");
+    }
+    scan.timer = setTimeout(() => scanLiveFrame(scan, reader, context), 140);
+  } catch (error) {
+    if (liveScan === scan) liveScanError(error);
+  }
+}
+
+liveScanButton.addEventListener("click", async () => {
+  if (liveScan || !current) return;
+  if (!window.isSecureContext) {
+    showLiveScanStatus("請用 HTTPS 網址開啟即時相機，也可以使用下方的拍照辨識。", true);
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showLiveScanStatus("請用 Safari 或 Chrome 開啟網站，再試一次。", true);
+    return;
+  }
+  const scan = { stream: null, timer: null, previous: null };
+  liveScan = scan;
+  liveScanPanel.hidden = false;
+  liveScanButton.disabled = true;
+  liveScanButton.setAttribute("aria-expanded", "true");
+  showLiveScanStatus("正在開啟鏡頭…");
+  try {
+    const camera = navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
+    }).then(stream => {
+      if (liveScan === scan) scan.stream = stream;
+      else stream.getTracks().forEach(track => track.stop());
+      return stream;
+    });
+    const [reader, stream] = await Promise.all([loadLiveReader(), camera]);
+    if (liveScan !== scan) return;
+    for (const track of stream.getVideoTracks()) {
+      track.addEventListener("ended", () => {
+        if (liveScan === scan) liveScanError({ name: "NotReadableError" });
+      }, { once: true });
+    }
+    liveVideo.srcObject = stream;
+    await liveVideo.play();
+    if (liveScan !== scan) return;
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    scanLiveFrame(scan, reader, context);
+  } catch (error) {
+    if (liveScan === scan) liveScanError(error);
+  }
+});
+
+byId("stop-live-scan").addEventListener("click", stopLiveScan);
+window.addEventListener("pagehide", stopLiveScan);
 
 const datePhoto = byId("date-photo");
 datePhoto.addEventListener("change", async () => {
@@ -460,4 +619,7 @@ for (const decision of ["confirm", "cancel"]) {
 
 run(refresh);
 setInterval(() => { if (current && !document.hidden) run(refresh); }, 15000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) run(refresh); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopLiveScan();
+  else run(refresh);
+});

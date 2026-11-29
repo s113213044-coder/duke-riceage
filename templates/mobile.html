@@ -41,6 +41,8 @@
     .date-result { padding: .65rem; background: #edf5ef; border-radius: .45rem; }
     .period-inputs { display: grid; grid-template-columns: 2fr 1fr; gap: .5rem; }
     small { display: block; }
+    #scan-video { width: 100%; max-height: 55vh; object-fit: contain; background: #132921; border-radius: .5rem; }
+    #live-scan-status[data-error] { color: #9c3029; }
     :focus-visible { outline: 3px solid #497e63; outline-offset: 3px; }
   </style>
   <script defer src="{{ url_for('static', filename='mobile.js', v=build_id) }}"></script>
@@ -75,6 +77,15 @@
       </section>
       <section id="check-in" class="stack">
         <h2>掃碼入庫</h2>
+        <button id="start-live-scan" type="button"
+                data-reader="{{ url_for('camera_scanner_asset', asset='reader.js', v=build_id) }}"
+                data-wasm="{{ url_for('camera_scanner_asset', asset='reader.wasm', v=build_id) }}"
+                aria-controls="live-scan-panel" aria-expanded="false">開啟鏡頭即時掃碼</button>
+        <div id="live-scan-panel" class="stack" hidden>
+          <video id="scan-video" aria-label="條碼掃描預覽" muted playsinline autoplay></video>
+          <button id="stop-live-scan" class="secondary" type="button">關閉鏡頭</button>
+        </div>
+        <small id="live-scan-status" role="status" hidden></small>
         <label for="photo">用手機拍條碼，拍完會自動辨識</label>
         <input id="photo" type="file" accept="image/jpeg,image/png" capture="environment">
         <button id="gallery-button" class="secondary" type="button">從相簿選條碼照片</button>

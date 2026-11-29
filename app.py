@@ -11,7 +11,7 @@ from itertools import islice
 from pathlib import Path
 
 import click
-from flask import Flask, current_app, jsonify, render_template, request
+from flask import Flask, abort, current_app, jsonify, render_template, request, send_file
 from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from workflow import STORAGE_AREAS, api, connect, database, error, initialize, shelf_life, valid_barcode
@@ -19,8 +19,12 @@ from admin import admin
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-recognition-20261129-1"
+BUILD_ID = "inventory-live-scan-20261129-1"
 ROOT = Path(__file__).resolve().parent
+ZXING_ASSETS = {
+    "reader.js": ("iife/reader/index.js", "text/javascript"),
+    "reader.wasm": ("reader/zxing_reader.wasm", "application/wasm"),
+}
 
 
 def read_photo():
@@ -434,6 +438,16 @@ def create_app(db_path=None):
     @app.get("/")
     def home():
         return render_template("mobile.html", storage_areas=STORAGE_AREAS, build_id=BUILD_ID)
+
+    @app.get("/camera-scanner/<asset>")
+    def camera_scanner_asset(asset):
+        if asset not in ZXING_ASSETS:
+            abort(404)
+        relative_path, media_type = ZXING_ASSETS[asset]
+        path = ROOT / "node_modules" / "zxing-wasm" / "dist" / relative_path
+        if not path.is_file():
+            abort(404)
+        return send_file(path, mimetype=media_type)
 
     @app.get("/api/health")
     def health():
