@@ -83,6 +83,12 @@ tailscale serve status
 
 [Tailscale Serve 說明](https://tailscale.com/docs/features/tailscale-serve)
 
+### 區網 HTTPS 改用 Wi‑Fi
+
+Pi 的有線與無線網卡各有自己的 DHCP 租約。切換時，先在 Pi 上用 `ip -4 -br addr show wlan0` 確認無線 IP。為無線網卡保留該 IP，再將 Caddy 的 `bind` 和 Duck DNS 的 A 記錄更新為同一個 IP，保留原有網域、HTTPS 連接埠和憑證。
+
+重啟區網 HTTPS 服務後，從同一個 Wi‑Fi 的另一台裝置檢查 `https://carrotlsa.duckdns.org:8443/api/health`。確認瀏覽器連到無線 IP 後再拔除網路線。
+
 ## 通行密鑰
 
 通行密鑰只在 `BARCODE_PASSKEY_ORIGIN` 指定的網站來源顯示。預設為 `https://carrotlsa.duckdns.org:8443`。如果變更部署，將完整 HTTPS 網址（含非預設連接埠、不加結尾斜線）設定到服務環境變數，再重新啟動。更換網域後，使用者應先用帳密登入，再為新網域設定通行密鑰。
