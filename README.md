@@ -42,7 +42,11 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 
 「冰箱分區」可依冷凍室、冷藏上層、冷藏下層或門架篩選庫存，也可和「我的商品」同時使用。原有庫存會放在「未分區」。
 
-條碼支援 EAN-13、EAN-8 和 UPC-A。首次辨識失敗時，會以局部裁切、對比、銳利度和角度重試。日期辨識會在必要時校正傾斜、嘗試不同方向，並為瓶身點陣印字做局部增強。效期支援西元 YYYY-MM-DD、YYYY/MM/DD、YYYY.MM.DD、YYYYMMDD、民國三位數年份加分隔符號。上傳格式為 JPG 或 PNG，檔案上限為 16 MB。燈號呈現在頁面和 API，門閂與 GPIO 尚未接線。
+庫存清單的「修改」可更正效期及商品名稱。效期由登錄該件食物的帳號或管理員修改，每次修改都會記錄在後台「效期修改紀錄」；商品名稱由第一個登錄該條碼的帳號或管理員修改，同條碼的商品一起更新。該件食物有待確認的取出時不能改效期。
+
+「帳號設定」可修改密碼或刪除帳號，兩者都要輸入目前密碼。修改密碼後其他裝置需要重新登入。冰箱裡還有自己的私人食物時不能刪除帳號；刪除後操作紀錄保留，操作者顯示為「已刪除#編號」。忘記密碼請找管理員重設，見[管理後台](#管理後台)。
+
+條碼支援 EAN-13、EAN-8 和 UPC-A。首次辨識失敗時，會以局部裁切、對比、銳利度和角度重試。日期辨識會在必要時校正傾斜、嘗試不同方向，並為瓶身點陣印字做局部增強。效期支援西元 YYYY-MM-DD、YYYY/MM/DD、YYYY.MM.DD、YYYYMMDD、民國三位數年份加分隔符號，以及日/月/年（DD/MM/YYYY）、兩位數年份（YY.MM.DD 或 DD.MM.YY）和只有年月（MM/YYYY、YYYY/MM，視為當月最後一天）。日與月都不超過 12、無法判斷順序時，會列出兩個候選日期讓使用者選。上傳格式為 JPG 或 PNG，檔案上限為 16 MB。燈號呈現在頁面和 API，門閂與 GPIO 尚未接線。
 
 繁體中文 OCR 模型來自 Tesseract tessdata_fast 4.1.0，英文模型沿用 Tesseract.js 的 `eng/4.0.0_best_int`。 [繁中模型](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0) · [英文模型](https://www.npmjs.com/package/@tesseract.js-data/eng)
 
@@ -58,16 +62,28 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 | `GET /api/products/<barcode>/expiry-estimate` | 提供 `manufactured_on`，用已保存的期限推算，也可帶 `period` 及 `unit`（years、months 或 days）試算 |
 | `GET /api/inventory`、`/api/state`、`/api/light` | 查庫存、介面狀態與效期燈號 |
 | `POST /api/operations` | 申請；帶 `action`（in/out）及 32 位小寫十六進位 `request_id` |
-| `POST /api/operations/<operation_id>/confirm` 或 `/cancel` | 以 JSON 送出確認或取消，重送同一動作不會重複異動 |
+| `POST /api/operations/<operation_id>/confirm` 或 `/cancel` | 以 JSON 送出確認或取消，重送同一動作不會重複異動。管理員可取消別人的操作 |
+| `POST /api/inventory/<inventory_id>/expiry` | 修改效期，JSON 帶 `expiry_date` |
+| `POST /api/products/<barcode>/name` | 修改商品名稱，JSON 帶 `name` |
+| `POST /api/account/password` | 修改密碼，JSON 帶 `current_password`、`new_password` |
+| `POST /api/account/delete` | 刪除帳號，JSON 帶 `password` |
 
 申請入庫另需 `barcode`、`expiry_date`（YYYY-MM-DD），並可帶 `private` 布林值、新商品的 `name` 與 `storage_area`（freezer、upper、lower、door 或 unassigned）。申請取出需帶 `inventory_id`。除註冊和登入外，各 API 需帶登入後的工作階段 Cookie。
 
+燈號硬體讀 `/api/light` 時不需帳號：在伺服器設定 `BARCODE_DEVICE_TOKEN`，請求帶 `Authorization: Bearer <token>`。這個 token 只能讀燈號。
+
 ## 管理後台
 
-登入管理員帳號後，從首頁點「管理後台」，或直接開 `/admin/`。可唯讀查詢商品、庫存（含已取出）、帳號、操作紀錄、製造日期與保存期限。帳號表僅顯示編號、帳號和角色。後台不提供密碼雜湊或系統簽章金鑰。
+登入管理員帳號後，從首頁點「管理後台」，或直接開 `/admin/`。可唯讀查詢商品、庫存（含已取出）、帳號、操作紀錄、製造日期、保存期限與效期修改紀錄。帳號表僅顯示編號、帳號和角色。後台不提供密碼雜湊或系統簽章金鑰。
 
 在同一個專案與資料庫環境下，使用以下指令授權已存在的網站帳號。加上 `--revoke` 可撤銷後台權限。
 
 ```bash
 python -m flask --app app admin access "網站帳號"
+```
+
+使用者忘記密碼時，用以下指令產生臨時密碼，交給本人登入後到「帳號設定」改掉。原本登入中的裝置會被登出，登入失敗的鎖定也會解除。
+
+```bash
+python -m flask --app app admin reset-password "網站帳號"
 ```

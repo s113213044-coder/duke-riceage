@@ -1,7 +1,10 @@
+import secrets
+
 import click
 from flask import Blueprint, redirect, render_template, request, session, url_for
+from werkzeug.security import generate_password_hash
 
-from workflow import database, is_admin_account
+from workflow import database, is_admin_account, signed_in_account
 
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
@@ -67,6 +70,15 @@ VIEWS = {
         (("barcode", "條碼"), ("name", "品名"), ("period", "期限數值"),
          ("unit", "單位"), ("last_manufactured_on", "最近使用的製造日期")),
     ),
+    "edits": (
+        "效期修改紀錄",
+        """SELECT e.edit_id, e.inventory_id, p.name, a.username AS editor, e.old_expiry, e.new_expiry, e.edited_at
+           FROM inventory_edits AS e JOIN accounts AS a USING (account_id)
+           JOIN inventory AS i USING (inventory_id) JOIN products AS p USING (barcode)""",
+        "edited_at DESC, edit_id DESC",
+        (("edit_id", "編號"), ("inventory_id", "庫存編號"), ("name", "品名"), ("editor", "修改者"),
+         ("old_expiry", "原效期"), ("new_expiry", "新效期"), ("edited_at", "修改時間（UTC）")),
+    ),
 }
 
 LABELS = {
@@ -80,11 +92,9 @@ LABELS = {
 
 
 def is_admin():
-    account_id = session.get("account_id")
-    if not account_id:
-        return False
     with database() as db:
-        return is_admin_account(db, account_id)
+        account = signed_in_account(db)
+        return account is not None and is_admin_account(db, account["account_id"])
 
 
 @admin.cli.command("access")
@@ -100,6 +110,21 @@ def access(username, revoke):
         else:
             db.execute("INSERT OR IGNORE INTO admin_accounts VALUES (?)", (account["account_id"],))
     click.echo("Admin access revoked." if revoke else "Admin access granted.")
+
+
+@admin.cli.command("reset-password")
+@click.argument("username")
+def reset_password(username):
+    """Give a user who forgot their password a temporary one."""
+    temporary = secrets.token_urlsafe(9)
+    with database(write=True) as db:
+        updated = db.execute("UPDATE accounts SET password_hash = ? WHERE username = ?",
+                             (generate_password_hash(temporary), username)).rowcount
+        if not updated:
+            raise click.ClickException("Account not found.")
+        db.execute("DELETE FROM login_failures WHERE username = ?", (username,))
+    click.echo(f"Temporary password for {username}: {temporary}")
+    click.echo("Ask the user to sign in and change it under 帳號設定.")
 
 
 @admin.get("/")

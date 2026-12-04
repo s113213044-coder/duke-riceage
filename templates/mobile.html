@@ -85,6 +85,19 @@
             <button id="passkey-save-on-device" type="button" hidden>在手機上儲存通行密鑰</button>
           </form>
         </details>
+        <details id="account-settings">
+          <summary>帳號設定</summary>
+          <form id="account-settings-form" class="stack">
+            <label for="current-password">目前密碼</label>
+            <input type="password" id="current-password" required maxlength="128" autocomplete="current-password">
+            <label for="new-password">新密碼（修改密碼才需要）</label>
+            <input type="password" id="new-password" minlength="8" maxlength="128" autocomplete="new-password">
+            <div class="row">
+              <button value="password">修改密碼</button>
+              <button class="secondary" value="delete">刪除帳號</button>
+            </div>
+          </form>
+        </details>
       </section>
       <p id="pending" hidden>另一個帳號正在操作，<span id="pending-timeout"></span>內未確認會自動取消。
         <button class="secondary" id="admin-release" type="button" hidden>管理員取消這筆操作</button></p>

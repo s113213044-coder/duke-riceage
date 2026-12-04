@@ -39,6 +39,9 @@ const errors = {
   invalid_invite_code: "邀請碼不正確，請向管理員確認。",
   too_many_attempts: "登入失敗次數過多，請 15 分鐘後再試。",
   scanner_busy: "辨識服務正在處理其他照片，請稍後再試。",
+  database_busy: "系統忙碌中，請稍後再試。",
+  has_private_items: "冰箱裡還有你的私人食物，請先取出再刪除帳號。",
+  product_not_found: "找不到這個商品。",
   login_required: "請先登入。",
   invalid_image: "請拍攝或選擇 JPG 或 PNG 圖片。",
   image_too_large: "圖片尺寸過大，請改用較小的圖片。",
@@ -129,9 +132,57 @@ function renderItems(items) {
       show("");
     }));
     row.append(label, button);
+    if (item.can_edit_expiry || item.can_rename) {
+      const edit = document.createElement("button");
+      edit.className = "secondary";
+      edit.textContent = "修改";
+      edit.addEventListener("click", () => run(() => editItem(item)));
+      row.append(edit);
+    }
     list.append(row);
   }
 }
+
+async function editItem(item) {
+  const changes = [];
+  if (item.can_edit_expiry) {
+    const expiry = prompt("修改 " + item.name + " 的效期（YYYY-MM-DD），不改請按取消", item.expiry_date || "");
+    if (expiry !== null && expiry.trim() && expiry.trim() !== item.expiry_date) {
+      await post("/inventory/" + item.inventory_id + "/expiry", { expiry_date: expiry.trim() });
+      changes.push("效期");
+    }
+  }
+  if (item.can_rename) {
+    const name = prompt("修改商品名稱（同條碼的商品都會改），不改請按取消", item.name);
+    if (name !== null && name.trim() && name.trim() !== item.name) {
+      await post("/products/" + item.barcode + "/name", { name: name.trim() });
+      changes.push("品名");
+    }
+  }
+  await refresh();
+  show(changes.length ? "已修改" + changes.join("和") + "。" : "");
+}
+
+byId("account-settings-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const current_password = byId("current-password").value;
+  run(async () => {
+    if (event.submitter?.value === "delete") {
+      if (!confirm("確定刪除帳號？刪除後無法復原，操作紀錄會顯示為「已刪除」。")) return;
+      await post("/account/delete", { password: current_password });
+      byId("account-settings-form").reset();
+      signedOut();
+      show("帳號已刪除。");
+      return;
+    }
+    const new_password = byId("new-password").value;
+    if (new_password.length < 8) throw new Error(errors.invalid_password, { cause: "invalid_password" });
+    await post("/account/password", { current_password, new_password });
+    byId("account-settings-form").reset();
+    byId("account-settings").open = false;
+    show("密碼已修改，其他裝置需要重新登入。");
+  });
+});
 
 byId("inventory-filter").addEventListener("change", () => {
   if (current) renderItems(current.items);
@@ -192,6 +243,8 @@ function signedOut() {
   if (pendingDialog.open) pendingDialog.close();
   passkeySettings.open = false;
   byId("passkey-form").reset();
+  byId("account-settings").open = false;
+  byId("account-settings-form").reset();
   clearPasskeySetup();
   current = null;
   stopLiveScan();

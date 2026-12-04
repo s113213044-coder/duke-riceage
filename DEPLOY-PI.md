@@ -14,7 +14,7 @@ npm ci --ignore-scripts
 
 在 Pi 上用 `curl http://127.0.0.1:5088/api/health` 檢查服務。若 Python 缺少 venv 模組，請按該 Linux 發行版的方式安裝 Python venv 套件。安裝 Node.js 前先執行 `uname -m`，用和 Pi 架構相符的版本。
 
-搬遷既有網站時，可用 SQLite backup API 取得一致的 `demo.sqlite3` 副本，再用 SFTP 傳到 Pi。若 Pi 已有資料庫，先備份並確認目標，避免覆蓋兩邊各自新增的資料。
+搬遷既有網站時，可用 SQLite backup API 取得一致的 `demo.sqlite3` 副本，再用 SFTP 傳到 Pi。資料庫使用 WAL 模式，服務執行中最新的寫入可能還在 `demo.sqlite3-wal`，不要只複製 `demo.sqlite3` 單一檔案。若 Pi 已有資料庫，先備份並確認目標，避免覆蓋兩邊各自新增的資料。
 
 ## 開機自動啟動
 
@@ -44,11 +44,12 @@ WantedBy=default.target
 
 服務只聽 `127.0.0.1`，區網裝置只能經由 Caddy 或 Tailscale Serve 的 HTTPS 進入。Caddy 的反向代理目標要是 `127.0.0.1:5088`。`MemoryMax` 讓記憶體用量超標時只重啟這個服務，不拖垮整台 Pi；`MemoryMax` 需要 cgroup v2，可用 `systemctl --user show fridge-inventory.service -p MemoryMax` 確認。
 
-目前的邀請碼記在 [README](README.md#註冊邀請碼)。用 `systemctl --user edit fridge-inventory.service` 加入下列設定；沒有設定時網站不開放註冊。
+目前的邀請碼記在 [README](README.md#註冊邀請碼)。用 `systemctl --user edit fridge-inventory.service` 加入下列設定；沒有設定時網站不開放註冊。接燈號硬體時再加 `BARCODE_DEVICE_TOKEN`，可用 `openssl rand -hex 16` 產生，硬體讀 `/api/light` 時帶 `Authorization: Bearer <token>`。
 
 ```ini
 [Service]
 Environment=BARCODE_INVITE_CODE=95513
+Environment=BARCODE_DEVICE_TOKEN=換成 openssl 產生的值
 ```
 
 ```bash

@@ -110,3 +110,12 @@ CREATE TABLE IF NOT EXISTS login_failures (
 );
 
 CREATE INDEX IF NOT EXISTS login_failures_by_user ON login_failures (username, failed_at);
+
+CREATE TABLE IF NOT EXISTS inventory_edits (
+    edit_id INTEGER PRIMARY KEY,
+    inventory_id INTEGER NOT NULL REFERENCES inventory (inventory_id),
+    account_id INTEGER NOT NULL REFERENCES accounts (account_id),
+    old_expiry TEXT,
+    new_expiry TEXT NOT NULL,
+    edited_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);

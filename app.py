@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import sqlite3
+from calendar import monthrange
 import io
 import json
 import os
@@ -207,6 +209,50 @@ DATE_LABEL = re.compile(
     r"|(?P<made>\b(?:MFG|MFD|MANUFACTURED|PROD(?:UCTION)?)(?![A-Za-z])|製造|生產)", re.IGNORECASE
 )
 MONTH_DAY = re.compile(r"(?<![0-9])([0-9]{1,2})\s*[-./月]\s*([0-9]{1,2})(?:日)?(?![0-9])")
+# Formats with the year last or abbreviated. These are ambiguous, so every valid
+# reading becomes a candidate and the user picks one when there is more than one.
+# 12/06/2027: day/month/year (European imports) or month/day/year (US imports).
+YEAR_LAST = re.compile(
+    r"(?<![0-9./-])([0-9]{1,2})[ \t]*[-./][ \t]*([0-9]{1,2})[ \t]*[-./][ \t]*(20[0-9]{2})(?![0-9])"
+)
+# 27.06.12: year.month.day (Asian packaging) or day.month.year (European packaging).
+SHORT_YEAR = re.compile(r"(?<![0-9./-])([0-9]{2})[-./]([0-9]{2})[-./]([0-9]{2})(?![0-9]|[-./][0-9])")
+# 06/2027 or 2027/06: best before the end of that month.
+MONTH_YEAR = re.compile(
+    r"(?<![0-9./-])(?:([0-9]{1,2})[ \t]*[-./][ \t]*(20[0-9]{2})|(20[0-9]{2})[ \t]*[-./年][ \t]*([0-9]{1,2})月?)"
+    r"(?![0-9]|[ \t]*[-./月][ \t]*[0-9])"
+)
+
+
+def valid_dates(*parts, earliest_year=2000):
+    dates = []
+    for year, month, day in parts:
+        try:
+            value = date(year, month, day).isoformat()
+        except ValueError:
+            continue
+        if year >= earliest_year and value not in dates:
+            dates.append(value)
+    return dates
+
+
+def other_date_formats(line):
+    for match in YEAR_LAST.finditer(line):
+        first, second, year = map(int, match.groups())
+        yield match, valid_dates((year, second, first), (year, first, second))
+    for match in SHORT_YEAR.finditer(line):
+        first, middle, last = map(int, match.groups())
+        # Expiry dates are recent, which rules out readings with a year before 2020.
+        yield match, valid_dates((2000 + first, middle, last), (2000 + last, middle, first), earliest_year=2020)
+    for match in MONTH_YEAR.finditer(line):
+        month, year, year_first, month_second = match.groups()
+        year, month = (int(year), int(month)) if year else (int(year_first), int(month_second))
+        if 1 <= month <= 12:
+            yield match, valid_dates((year, month, monthrange(year, month)[1]))
+
+
+def overlaps(span, spans):
+    return any(span.start() < other.end() and other.start() < span.end() for other in spans)
 
 
 def classified_dates(text, manufacture_photo=False):
@@ -218,13 +264,8 @@ def classified_dates(text, manufacture_photo=False):
         if not line.strip():
             continue
         labels = list(DATE_LABEL.finditer(line))
-        matches = list(DATE_PATTERN.finditer(line))
-        for match in matches:
-            preceding = [label for label in labels if label.end() <= match.start()]
-            kind = preceding[-1].lastgroup if preceding else next_label
-            # A trailing label applies only when the line contains one date and one label.
-            if not preceding and len(labels) == len(matches) == 1:
-                kind = labels[0].lastgroup
+        readings = []
+        for match in DATE_PATTERN.finditer(line):
             compact_year, compact_month, compact_day, year, month, day = match.groups()
             try:
                 year_number = int(compact_year or year)
@@ -233,9 +274,20 @@ def classified_dates(text, manufacture_photo=False):
                 candidate = date(year_number, int(compact_month or month), int(compact_day or day)).isoformat()
             except ValueError:
                 continue
-            found[kind].add(candidate)
+            readings.append((match, [candidate]))
+        for match, candidates in other_date_formats(line):
+            if candidates and not overlaps(match, [span for span, _ in readings]):
+                readings.append((match, candidates))
+        spans = [span for span, _ in readings]
+        for match, candidates in readings:
+            preceding = [label for label in labels if label.end() <= match.start()]
+            kind = preceding[-1].lastgroup if preceding else next_label
+            # A trailing label applies only when the line contains one date and one label.
+            if not preceding and len(labels) == len(readings) == 1:
+                kind = labels[0].lastgroup
+            found[kind].update(candidates)
         for partial in MONTH_DAY.finditer(line):
-            if any(partial.start() < match.end() and match.start() < partial.end() for match in matches):
+            if overlaps(partial, spans):
                 continue
             preceding = [label for label in labels if label.end() <= partial.start()]
             kind = preceding[-1].lastgroup if preceding else next_label
@@ -244,7 +296,7 @@ def classified_dates(text, manufacture_photo=False):
                     found["partial_made"].add(date(2000, *map(int, partial.groups())).strftime("%m-%d"))
                 except ValueError:
                     continue
-        next_label = labels[-1].lastgroup if labels and not matches else "unknown"
+        next_label = labels[-1].lastgroup if labels and not readings else "unknown"
     return found
 
 
@@ -536,5 +588,12 @@ def create_app(db_path=None):
     @app.errorhandler(413)
     def too_large(_exception):
         return error("upload_too_large", 413)
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def database_busy(exception):
+        # Still locked after the connection timeout: ask the phone to retry instead of a 500.
+        if "locked" in str(exception) or "busy" in str(exception):
+            return error("database_busy", 503)
+        raise exception
 
     return app
