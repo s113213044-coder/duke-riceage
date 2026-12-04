@@ -44,11 +44,11 @@ WantedBy=default.target
 
 服務只聽 `127.0.0.1`，區網裝置只能經由 Caddy 或 Tailscale Serve 的 HTTPS 進入。Caddy 的反向代理目標要是 `127.0.0.1:5088`。`MemoryMax` 讓記憶體用量超標時只重啟這個服務，不拖垮整台 Pi；`MemoryMax` 需要 cgroup v2，可用 `systemctl --user show fridge-inventory.service -p MemoryMax` 確認。
 
-邀請碼不要寫進版本控制。用 `systemctl --user edit fridge-inventory.service` 加入下列設定，把邀請碼告訴室友；沒有設定時網站不開放註冊。
+目前的邀請碼記在 [README](README.md#註冊邀請碼)。用 `systemctl --user edit fridge-inventory.service` 加入下列設定；沒有設定時網站不開放註冊。
 
 ```ini
 [Service]
-Environment=BARCODE_INVITE_CODE=換成你們自己的邀請碼
+Environment=BARCODE_INVITE_CODE=95513
 ```
 
 ```bash

@@ -2,6 +2,10 @@
 
 [開發日誌](DEVLOG.md) · [Raspberry Pi 部署](DEPLOY-PI.md) · [門閂安裝構想](docs/fridge-latch-concept.png) · [QR 開門流程示範（MP4）](docs/fridge-qr-unlock-demo.mp4)
 
+## 註冊邀請碼
+
+建立帳號需輸入邀請碼 **`95513`**，登入不需要。伺服器以環境變數 `BARCODE_INVITE_CODE` 讀取，設定方式見下方 Windows 啟動及 [Raspberry Pi 部署](DEPLOY-PI.md)。repo 若改為公開，先換掉邀請碼並更新這一段。
+
 ## Windows 啟動
 
 若舊版 Flask 正在執行，先到原本的命令視窗按 Ctrl+C。在專案目錄雙擊 `start.cmd`，或輸入以下指令。安裝依賴需要 Python 3.10 以上及 Node.js 22 以上。
@@ -14,7 +18,7 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 
 電腦通常可開啟 `http://127.0.0.1:5088/`。如果舊服務仍佔用 5088，`start.cmd` 會使用下一個可用埠。以視窗列出的最新網址為準。手機與電腦連同一個可信任的 Wi-Fi，使用同一視窗列出的區網網址。若 Windows 防火牆詢問，只允許私人網路。這個原型在區網使用 HTTP，請用測試專用密碼，服務用完後在啟動視窗按 Ctrl+C。
 
-建立帳號需要邀請碼。啟動前在同一個命令視窗執行 `set BARCODE_INVITE_CODE=自訂邀請碼`，沒有設定時只能登入既有帳號。同一帳號 15 分鐘內登入失敗 5 次會暫停登入；申請入庫或取出後 90 秒未確認會自動取消（可用 `BARCODE_PENDING_TIMEOUT` 以秒數調整），管理員也可從首頁取消別人卡住的操作。
+建立帳號需要邀請碼。啟動前在同一個命令視窗執行 `set BARCODE_INVITE_CODE=95513`，沒有設定時只能登入既有帳號。同一帳號 15 分鐘內登入失敗 5 次會暫停登入；申請入庫或取出後 90 秒未確認會自動取消（可用 `BARCODE_PENDING_TIMEOUT` 以秒數調整），管理員也可從首頁取消別人卡住的操作。
 
 ## 手機操作
 
