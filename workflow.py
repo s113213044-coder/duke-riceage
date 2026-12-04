@@ -25,7 +25,7 @@ STORAGE_AREAS = {
 }
 # A pending operation models one person standing at the fridge door. Release
 # it automatically when that person walks away without confirming.
-PENDING_TIMEOUT_SECONDS = int(os.environ.get("BARCODE_PENDING_TIMEOUT", "300"))
+PENDING_TIMEOUT_SECONDS = int(os.environ.get("BARCODE_PENDING_TIMEOUT", "90"))
 LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
 

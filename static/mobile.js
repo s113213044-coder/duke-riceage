@@ -155,7 +155,8 @@ function render(state) {
   light.textContent = { red: "紅燈 · 有食物逾期", yellow: "黃燈 · 有食物即將到期", off: "無效期警示" }[state.light.color];
   const op = state.pending;
   byId("pending").hidden = !state.busy || Boolean(op);
-  byId("pending-timeout").textContent = Math.ceil(state.pending_timeout / 60);
+  const minutes = Math.floor(state.pending_timeout / 60), seconds = state.pending_timeout % 60;
+  byId("pending-timeout").textContent = (minutes ? minutes + (seconds ? " 分 " : " 分鐘") : "") + (seconds ? seconds + " 秒" : "");
   byId("admin-release").hidden = !state.blocking_operation || Boolean(op);
   byId("pending-details").textContent = op
     ? (op.action === "in" ? "入庫 " : "取出 ") + op.name + " · " + state.storage_areas[op.storage_area] +
