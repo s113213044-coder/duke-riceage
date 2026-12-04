@@ -35,6 +35,10 @@ const errors = {
   invalid_username: "請輸入 2 到 32 字的帳號，可用文字、數字、底線、點或連字號。",
   invalid_password: "密碼長度需為 8 到 128 字。",
   username_taken: "這個帳號已存在，請登入或換個名稱。",
+  registration_closed: "目前不開放建立帳號，請向管理員索取帳號。",
+  invalid_invite_code: "邀請碼不正確，請向管理員確認。",
+  too_many_attempts: "登入失敗次數過多，請 15 分鐘後再試。",
+  scanner_busy: "辨識服務正在處理其他照片，請稍後再試。",
   login_required: "請先登入。",
   invalid_image: "請拍攝或選擇 JPG 或 PNG 圖片。",
   image_too_large: "圖片尺寸過大，請改用較小的圖片。",
@@ -151,6 +155,8 @@ function render(state) {
   light.textContent = { red: "紅燈 · 有食物逾期", yellow: "黃燈 · 有食物即將到期", off: "無效期警示" }[state.light.color];
   const op = state.pending;
   byId("pending").hidden = !state.busy || Boolean(op);
+  byId("pending-timeout").textContent = Math.ceil(state.pending_timeout / 60);
+  byId("admin-release").hidden = !state.blocking_operation || Boolean(op);
   byId("pending-details").textContent = op
     ? (op.action === "in" ? "入庫 " : "取出 ") + op.name + " · " + state.storage_areas[op.storage_area] +
       (op.expiry_date ? " · " + op.expiry_date : "")
@@ -227,12 +233,20 @@ accountForm.addEventListener("submit", (event) => {
   run(async () => {
     await post("/" + (event.submitter?.value || "login"), {
       username: byId("username").value.trim(), password: byId("password").value,
+      invite_code: byId("invite-code").value.trim(),
     });
     accountForm.reset();
     await refresh();
     show("");
   });
 });
+
+byId("admin-release").addEventListener("click", () => run(async () => {
+  if (!current?.blocking_operation || !confirm("取消另一個帳號尚未確認的操作？")) return;
+  await post("/operations/" + current.blocking_operation + "/cancel");
+  await refresh();
+  show("已取消卡住的操作。");
+}));
 
 byId("logout").addEventListener("click", () => run(async () => {
   await post("/logout");

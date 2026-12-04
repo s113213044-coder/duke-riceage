@@ -9,10 +9,10 @@ cd ~/barcode-demo
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 npm ci --ignore-scripts
-.venv/bin/python -m flask --app app run --host=0.0.0.0 --port=5088
+.venv/bin/waitress-serve --host=127.0.0.1 --port=5088 --call app:create_app
 ```
 
-用瀏覽器開啟 `http://PI_IP:5088/`，或用 `curl http://127.0.0.1:5088/api/health` 檢查服務。若 Python 缺少 venv 模組，請按該 Linux 發行版的方式安裝 Python venv 套件。安裝 Node.js 前先執行 `uname -m`，用和 Pi 架構相符的版本。
+在 Pi 上用 `curl http://127.0.0.1:5088/api/health` 檢查服務。若 Python 缺少 venv 模組，請按該 Linux 發行版的方式安裝 Python venv 套件。安裝 Node.js 前先執行 `uname -m`，用和 Pi 架構相符的版本。
 
 搬遷既有網站時，可用 SQLite backup API 取得一致的 `demo.sqlite3` 副本，再用 SFTP 傳到 Pi。若 Pi 已有資料庫，先備份並確認目標，避免覆蓋兩邊各自新增的資料。
 
@@ -29,14 +29,26 @@ Type=simple
 WorkingDirectory=%h/barcode-demo
 Environment=BARCODE_NODE=/usr/bin/node
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=%h/barcode-demo/.venv/bin/python -m flask --app app run --host=0.0.0.0 --port=5088
+Environment=BARCODE_HTTPS_ONLY=1
+Environment=BARCODE_SCAN_SLOTS=1
+ExecStart=%h/barcode-demo/.venv/bin/waitress-serve --host=127.0.0.1 --port=5088 --threads=4 --call app:create_app
 Restart=on-failure
 RestartSec=3
+MemoryMax=700M
 UMask=0077
 NoNewPrivileges=true
 
 [Install]
 WantedBy=default.target
+```
+
+服務只聽 `127.0.0.1`，區網裝置只能經由 Caddy 或 Tailscale Serve 的 HTTPS 進入。Caddy 的反向代理目標要是 `127.0.0.1:5088`。`MemoryMax` 讓記憶體用量超標時只重啟這個服務，不拖垮整台 Pi；`MemoryMax` 需要 cgroup v2，可用 `systemctl --user show fridge-inventory.service -p MemoryMax` 確認。
+
+邀請碼不要寫進版本控制。用 `systemctl --user edit fridge-inventory.service` 加入下列設定，把邀請碼告訴室友；沒有設定時網站不開放註冊。
+
+```ini
+[Service]
+Environment=BARCODE_INVITE_CODE=換成你們自己的邀請碼
 ```
 
 ```bash

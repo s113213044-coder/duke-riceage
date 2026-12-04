@@ -64,6 +64,8 @@
       <input id="username" autocomplete="username" minlength="2" maxlength="32" required>
       <label for="password">密碼</label>
       <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+      <label for="invite-code">邀請碼（建立帳號才需要）</label>
+      <input id="invite-code" autocomplete="off" maxlength="128">
       <div class="row"><button value="login">登入</button><button class="secondary" value="register">建立帳號</button></div>
       <button class="secondary" type="button" id="passkey-login" hidden>使用通行密鑰登入</button>
     </form>
@@ -84,7 +86,8 @@
           </form>
         </details>
       </section>
-      <p id="pending" hidden>另一個帳號正在操作。</p>
+      <p id="pending" hidden>另一個帳號正在操作，<span id="pending-timeout"></span>分鐘內未確認會自動取消。
+        <button class="secondary" id="admin-release" type="button" hidden>管理員取消這筆操作</button></p>
       <dialog id="pending-dialog" aria-labelledby="pending-title">
         <div class="stack">
           <h2 id="pending-title">待確認操作</h2>

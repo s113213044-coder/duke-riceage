@@ -1,6 +1,9 @@
+import hmac
+import os
 import re
 import secrets
 import sqlite3
+import time
 from calendar import monthrange
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta
@@ -20,6 +23,19 @@ STORAGE_AREAS = {
     "door": "冰箱門架",
     "unassigned": "未分區",
 }
+# A pending operation models one person standing at the fridge door. Release
+# it automatically when that person walks away without confirming.
+PENDING_TIMEOUT_SECONDS = int(os.environ.get("BARCODE_PENDING_TIMEOUT", "300"))
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+
+
+def expire_pending(db):
+    db.execute(
+        """UPDATE operations SET status = 'cancelled', finished_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+           WHERE status = 'pending' AND created_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)""",
+        (f"-{PENDING_TIMEOUT_SECONDS} seconds",),
+    )
 
 
 def connect(path):
@@ -187,6 +203,12 @@ def register():
         return error("invalid_username", 400)
     if not isinstance(password, str) or not 8 <= len(password) <= 128:
         return error("invalid_password", 400)
+    invite = os.environ.get("BARCODE_INVITE_CODE", "")
+    if not invite:
+        return error("registration_closed", 403)
+    supplied = data.get("invite_code")
+    if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode(), invite.encode()):
+        return error("invalid_invite_code", 403)
     username = username.strip()
     password_hash = generate_password_hash(password)
     with database(write=True) as db:
@@ -206,10 +228,18 @@ def login():
     username, password = data.get("username"), data.get("password")
     if not isinstance(username, str) or not isinstance(password, str) or len(password) > 128:
         return error("invalid_credentials", 401)
-    with database() as db:
-        row = db.execute("SELECT * FROM accounts WHERE username = ?", (username.strip(),)).fetchone()
-    if row is None or not check_password_hash(row["password_hash"], password):
-        return error("invalid_credentials", 401)
+    username = username.strip()
+    now = int(time.time())
+    with database(write=True) as db:
+        db.execute("DELETE FROM login_failures WHERE failed_at <= ?", (now - LOGIN_WINDOW_SECONDS,))
+        failures = db.execute("SELECT COUNT(*) FROM login_failures WHERE username = ?", (username,)).fetchone()[0]
+        if failures >= LOGIN_MAX_FAILURES:
+            return error("too_many_attempts", 429)
+        row = db.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
+        if row is None or not check_password_hash(row["password_hash"], password):
+            db.execute("INSERT INTO login_failures VALUES (?, ?)", (username, now))
+            return error("invalid_credentials", 401)
+        db.execute("DELETE FROM login_failures WHERE username = ?", (username,))
     return set_account(row["account_id"], row["username"])
 
 
@@ -247,7 +277,8 @@ def inventory():
 @api.get("/state")
 def state():
     account_id = session["account_id"]
-    with database() as db:
+    with database(write=True) as db:
+        expire_pending(db)
         items = inventory_list(db)
         admin_access = is_admin_account(db, account_id)
         pending = db.execute("SELECT * FROM operations WHERE status = 'pending'").fetchone()
@@ -261,7 +292,8 @@ def state():
     return jsonify(
         username=session["username"], items=items, light=light_status(items, fridge_day()), admin_access=admin_access,
         pending=dict(pending) if pending and pending["account_id"] == account_id else None,
-        busy=pending is not None, history=[dict(row) for row in history], storage_areas=STORAGE_AREAS,
+        busy=pending is not None, pending_timeout=PENDING_TIMEOUT_SECONDS,
+        blocking_operation=pending["operation_id"] if pending and admin_access else None, history=[dict(row) for row in history], storage_areas=STORAGE_AREAS,
     )
 
 
@@ -340,6 +372,7 @@ def begin_operation():
         return error("invalid_request", 400)
 
     with database(write=True) as db:
+        expire_pending(db)
         prior = db.execute("SELECT * FROM operations WHERE operation_id = ?", (key,)).fetchone()
         if prior is not None:
             same_item = (prior["barcode"], prior["expiry_date"], bool(prior["private"]), prior["storage_area"]) == (
@@ -423,10 +456,13 @@ def finish_operation(operation_id, decision):
     if not status or not request.is_json:
         return error("invalid_request", 400)
     with database(write=True) as db:
+        expire_pending(db)
         row = db.execute("SELECT * FROM operations WHERE operation_id = ?", (operation_id,)).fetchone()
         if row is None:
             return error("operation_not_found", 404)
-        if row["account_id"] != session["account_id"]:
+        # Administrators may release someone else's abandoned operation, but not confirm it.
+        admin_cancel = status == "cancelled" and is_admin_account(db, session["account_id"])
+        if row["account_id"] != session["account_id"] and not admin_cancel:
             return error("access_denied", 403)
         if row["status"] == status:
             return jsonify(dict(row))

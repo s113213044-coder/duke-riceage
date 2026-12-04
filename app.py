@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import unicodedata
 from contextlib import closing
 from datetime import date
@@ -27,6 +28,22 @@ except ImportError:
 DEMO_BARCODE = "4711234567899"
 BUILD_ID = "inventory-passkeys-browser-20261129-1"
 ROOT = Path(__file__).resolve().parent
+# Each scan starts Node or Tesseract and loads an OCR model. Limit how many run
+# at once so a few simultaneous uploads cannot exhaust a Raspberry Pi's memory.
+SCAN_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("BARCODE_SCAN_SLOTS", "1"))))
+SCAN_WAIT_SECONDS = 30
+
+
+def limit_scans(view):
+    def wrapped(*args, **kwargs):
+        if not SCAN_SLOTS.acquire(timeout=SCAN_WAIT_SECONDS):
+            return error("scanner_busy", 503)
+        try:
+            return view(*args, **kwargs)
+        finally:
+            SCAN_SLOTS.release()
+    wrapped.__name__ = view.__name__
+    return wrapped
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),
     "reader.wasm": ("reader/zxing_reader.wasm", "application/wasm"),
@@ -385,6 +402,7 @@ def product_by_barcode(barcode):
 
 
 @api.post("/scan")
+@limit_scans
 def scan():
     image, failure = read_photo()
     if failure is not None:
@@ -408,6 +426,7 @@ def scan():
 
 
 @api.post("/scan-dates")
+@limit_scans
 def scan_dates():
     image, failure = read_photo()
     if failure is not None:
@@ -467,7 +486,8 @@ def scan_dates():
 def create_app(db_path=None):
     app = Flask(__name__)
     app.json.ensure_ascii = False
-    app.config.update(MAX_CONTENT_LENGTH=16 * 1024 * 1024, SESSION_COOKIE_SAMESITE="Strict")
+    app.config.update(MAX_CONTENT_LENGTH=16 * 1024 * 1024, SESSION_COOKIE_SAMESITE="Strict",
+                      SESSION_COOKIE_SECURE=os.environ.get("BARCODE_HTTPS_ONLY") == "1")
     db_path = db_path or os.environ.get("BARCODE_DB") or ROOT / "demo.sqlite3"
     app.config.update(DATABASE=db_path, SECRET_KEY=initialize(db_path))
     app.config["PASSKEY_ORIGIN"] = (

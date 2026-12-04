@@ -103,3 +103,10 @@ CREATE TABLE IF NOT EXISTS passkey_challenges (
     challenge BLOB NOT NULL,
     expires_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS login_failures (
+    username TEXT NOT NULL,
+    failed_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS login_failures_by_user ON login_failures (username, failed_at);
