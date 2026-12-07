@@ -4,7 +4,7 @@
 
 ## 註冊邀請碼
 
-建立帳號需輸入邀請碼 **`95513`**，登入不需要。伺服器以環境變數 `BARCODE_INVITE_CODE` 讀取，設定方式見下方 Windows 啟動及 [Raspberry Pi 部署](DEPLOY-PI.md)。repo 若改為公開，先換掉邀請碼並更新這一段。
+建立帳號需輸入邀請碼 **`95513`**，登入不需要。所有人合計 15 分鐘內輸錯 10 次會暫停註冊 15 分鐘（登入不受影響）。伺服器以環境變數 `BARCODE_INVITE_CODE` 讀取，設定方式見下方 Windows 啟動及 [Raspberry Pi 部署](DEPLOY-PI.md)。repo 若改為公開，先換掉邀請碼並更新這一段。
 
 ## Windows 啟動
 
@@ -86,4 +86,10 @@ python -m flask --app app admin access "網站帳號"
 
 ```bash
 python -m flask --app app admin reset-password "網站帳號"
+```
+
+備份資料庫用以下指令，網站執行中也可以做。Pi 上設定每日自動備份及還原方式見 [Raspberry Pi 部署](DEPLOY-PI.md#資料庫自動備份)。
+
+```bash
+python -m flask --app app backup
 ```

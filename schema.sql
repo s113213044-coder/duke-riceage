@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS login_failures (
 
 CREATE INDEX IF NOT EXISTS login_failures_by_user ON login_failures (username, failed_at);
 
+CREATE TABLE IF NOT EXISTS register_failures (
+    failed_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inventory_edits (
     edit_id INTEGER PRIMARY KEY,
     inventory_id INTEGER NOT NULL REFERENCES inventory (inventory_id),

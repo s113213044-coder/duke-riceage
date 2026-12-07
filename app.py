@@ -10,7 +10,7 @@ import subprocess
 import threading
 import unicodedata
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from itertools import islice
 from pathlib import Path
 
@@ -28,7 +28,7 @@ except ImportError:
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-passkeys-browser-20261129-1"
+BUILD_ID = "inventory-fixes-20261208-1"
 ROOT = Path(__file__).resolve().parent
 # Each scan starts Node or Tesseract and loads an OCR model. Limit how many run
 # at once so a few simultaneous uploads cannot exhaust a Raspberry Pi's memory.
@@ -565,6 +565,29 @@ def create_app(db_path=None):
                     [(DEMO_BARCODE, "2026-12-05"), (DEMO_BARCODE, "2026-12-09")],
                 )
         click.echo("Demo product and inventory initialized.")
+
+    @app.cli.command("backup")
+    @click.option("--dir", "backup_dir", type=click.Path(file_okay=False, path_type=Path),
+                  default=lambda: os.environ.get("BARCODE_BACKUP_DIR") or ROOT / "backups",
+                  show_default="BARCODE_BACKUP_DIR or ./backups")
+    @click.option("--keep", type=click.IntRange(min=1), default=14, show_default=True,
+                  help="Number of newest backups to keep.")
+    def backup(backup_dir, keep):
+        """Copy the database while the website keeps running."""
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        target = backup_dir / f"fridge-{datetime.now():%Y%m%d-%H%M%S}.sqlite3"
+        partial = target.with_suffix(".partial")
+        # The backup API includes writes still in the WAL file, which a plain file copy can miss.
+        with closing(connect(db_path)) as source, closing(sqlite3.connect(partial)) as copy:
+            source.backup(copy)
+            copy.execute("PRAGMA journal_mode = DELETE")
+            if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise click.ClickException(f"Integrity check failed; kept {partial} for inspection.")
+        partial.replace(target)
+        old_backups = sorted(backup_dir.glob("fridge-*.sqlite3"), reverse=True)[keep:]
+        for old in old_backups:
+            old.unlink()
+        click.echo(f"Backup written to {target} ({len(old_backups)} old backups removed).")
 
     @app.get("/")
     def home():

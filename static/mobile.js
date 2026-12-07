@@ -38,6 +38,7 @@ const errors = {
   registration_closed: "目前不開放建立帳號，請向管理員索取帳號。",
   invalid_invite_code: "邀請碼不正確，請向管理員確認。",
   too_many_attempts: "登入失敗次數過多，請 15 分鐘後再試。",
+  too_many_register_attempts: "邀請碼錯誤次數過多，暫停註冊 15 分鐘，請稍後再試。",
   scanner_busy: "辨識服務正在處理其他照片，請稍後再試。",
   database_busy: "系統忙碌中，請稍後再試。",
   has_private_items: "冰箱裡還有你的私人食物，請先取出再刪除帳號。",

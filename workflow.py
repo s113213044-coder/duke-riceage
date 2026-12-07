@@ -28,6 +28,10 @@ STORAGE_AREAS = {
 PENDING_TIMEOUT_SECONDS = int(os.environ.get("BARCODE_PENDING_TIMEOUT", "90"))
 LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
+# The invite code has only 100,000 values. Count wrong guesses from everyone
+# together, because behind the HTTPS proxy every request has the same address.
+REGISTER_MAX_FAILURES = int(os.environ.get("BARCODE_REGISTER_MAX_FAILURES", "10"))
+REGISTER_WINDOW_SECONDS = 15 * 60
 
 
 def expire_pending(db):
@@ -245,8 +249,14 @@ def register():
     if not invite:
         return error("registration_closed", 403)
     supplied = data.get("invite_code")
-    if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode(), invite.encode()):
-        return error("invalid_invite_code", 403)
+    now = int(time.time())
+    with database(write=True) as db:
+        db.execute("DELETE FROM register_failures WHERE failed_at <= ?", (now - REGISTER_WINDOW_SECONDS,))
+        if db.execute("SELECT COUNT(*) FROM register_failures").fetchone()[0] >= REGISTER_MAX_FAILURES:
+            return error("too_many_register_attempts", 429)
+        if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode(), invite.encode()):
+            db.execute("INSERT INTO register_failures VALUES (?)", (now,))
+            return error("invalid_invite_code", 403)
     username = username.strip()
     password_hash = generate_password_hash(password)
     with database(write=True) as db:
