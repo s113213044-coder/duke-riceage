@@ -63,6 +63,7 @@ const errors = {
   access_denied: "權限不足。這件私人食物或這筆操作不屬於你。",
   inventory_not_found: "這件食物已不在庫存中。",
   operation_finished: "這筆操作已結束。",
+  invalid_field: "送出的資料格式不正確，請重新整理頁面後再試。",
 };
 
 function show(text, isError = false) {
@@ -555,6 +556,7 @@ function setProduct(result) {
 }
 
 function clearItem() {
+  closeCropper();
   itemForm.hidden = true;
   itemForm.reset();
   setDatePreview();
@@ -755,9 +757,16 @@ byId("stop-live-scan").addEventListener("click", stopLiveScan);
 window.addEventListener("pagehide", stopLiveScan);
 
 const datePhoto = byId("date-photo");
-datePhoto.addEventListener("change", async () => {
-  const file = datePhoto.files[0];
-  datePhoto.value = "";
+const dateGallery = byId("date-gallery-photo");
+const cropper = byId("date-cropper");
+const cropCanvas = byId("date-crop-canvas");
+const cropUse = byId("date-crop-use");
+// Smallest box worth sending, in photo pixels, and the largest side sent.
+const CROP_MIN = 16;
+const CROP_MAX = 2000;
+let crop;
+
+async function scanDateFile(file, region) {
   if (!file || !selection) return;
   const revision = ++dateScanRevision;
   const kind = dateKind.value;
@@ -768,9 +777,9 @@ datePhoto.addEventListener("change", async () => {
   ++estimateRevision;
   clearTimeout(estimateTimer);
   showDateResult();
-  status.textContent = "正在辨識日期…";
+  status.textContent = region === "crop" ? "正在辨識框選範圍…" : "正在辨識日期…";
   try {
-    const result = await upload("/scan-dates", file, [], { kind, barcode: selection.barcode });
+    const result = await upload("/scan-dates", file, [], { kind, region, barcode: selection.barcode });
     if (revision !== dateScanRevision) return;
     scanningDate = false;
     readDateResult(result);
@@ -780,7 +789,145 @@ datePhoto.addEventListener("change", async () => {
     updateDateResult();
     status.textContent = error.cause ? error.message : "日期照片未完成上傳，請重拍或手動填寫。";
   }
+}
+
+function closeCropper() {
+  if (crop) URL.revokeObjectURL(crop.url);
+  crop = undefined;
+  cropper.hidden = true;
+  cropUse.disabled = true;
+}
+
+function cropBox() {
+  // The dragged box in photo pixels, clamped to the photo.
+  if (!crop?.start || !crop.end) return null;
+  const { image, scale } = crop;
+  const clamp = (value, limit) => Math.min(limit, Math.max(0, Math.round(value * scale)));
+  const left = clamp(Math.min(crop.start.x, crop.end.x), image.naturalWidth);
+  const right = clamp(Math.max(crop.start.x, crop.end.x), image.naturalWidth);
+  const top = clamp(Math.min(crop.start.y, crop.end.y), image.naturalHeight);
+  const bottom = clamp(Math.max(crop.start.y, crop.end.y), image.naturalHeight);
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+function drawCrop() {
+  const { image, scale } = crop;
+  const context = cropCanvas.getContext("2d");
+  const ratio = cropCanvas.width / (image.naturalWidth / scale);
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.drawImage(image, 0, 0, cropCanvas.width, cropCanvas.height);
+  const box = cropBox();
+  cropUse.disabled = !box || box.width < CROP_MIN || box.height < CROP_MIN;
+  if (!box || !box.width || !box.height) return;
+  const toCanvas = cropCanvas.width / image.naturalWidth;
+  const [x, y, w, h] = [box.left, box.top, box.width, box.height].map((value) => value * toCanvas);
+  context.fillStyle = "rgb(0 0 0 / .5)";
+  context.beginPath();
+  context.rect(0, 0, cropCanvas.width, cropCanvas.height);
+  context.rect(x, y, w, h);
+  context.fill("evenodd");
+  context.lineWidth = Math.max(2, 2 * ratio);
+  context.strokeStyle = "#ffd84d";
+  context.strokeRect(x, y, w, h);
+}
+
+function openCropper(file) {
+  if (!file || !selection) return;
+  closeCropper();
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  crop = { file, url, image };
+  image.addEventListener("load", () => {
+    if (crop?.image !== image) return;
+    cropper.hidden = false;
+    // Measure the full column width, not the size left from the last photo.
+    cropCanvas.style.width = cropCanvas.style.height = "";
+    // Browsers apply the photo's EXIF rotation when drawing an <img>.
+    const width = cropCanvas.clientWidth || 320;
+    const shown = Math.min(width, image.naturalWidth);
+    const height = Math.min(window.innerHeight * 0.6, shown * image.naturalHeight / image.naturalWidth);
+    const cssWidth = height * image.naturalWidth / image.naturalHeight;
+    const dpr = window.devicePixelRatio || 1;
+    cropCanvas.style.width = cssWidth + "px";
+    cropCanvas.style.height = height + "px";
+    cropCanvas.width = Math.round(cssWidth * dpr);
+    cropCanvas.height = Math.round(height * dpr);
+    crop.scale = image.naturalWidth / cssWidth;
+    drawCrop();
+    cropper.scrollIntoView({ block: "nearest" });
+  }, { once: true });
+  image.addEventListener("error", () => {
+    if (crop?.image !== image) return;
+    closeCropper();
+    dateScanStatus.textContent = "無法開啟這張照片，請改用 JPG 或 PNG。";
+  }, { once: true });
+  image.src = url;
+}
+
+function cropPoint(event) {
+  const rect = cropCanvas.getBoundingClientRect();
+  return {
+    x: Math.min(rect.width, Math.max(0, event.clientX - rect.left)),
+    y: Math.min(rect.height, Math.max(0, event.clientY - rect.top)),
+  };
+}
+
+cropCanvas.addEventListener("pointerdown", (event) => {
+  if (!crop?.scale) return;
+  event.preventDefault();
+  cropCanvas.setPointerCapture(event.pointerId);
+  crop.start = crop.end = cropPoint(event);
+  crop.dragging = true;
+  drawCrop();
 });
+cropCanvas.addEventListener("pointermove", (event) => {
+  if (!crop?.dragging) return;
+  crop.end = cropPoint(event);
+  drawCrop();
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  cropCanvas.addEventListener(type, (event) => {
+    if (!crop?.dragging) return;
+    crop.end = cropPoint(event);
+    crop.dragging = false;
+    drawCrop();
+  });
+}
+
+cropUse.addEventListener("click", () => {
+  const box = cropBox();
+  if (!crop || !box || box.width < CROP_MIN || box.height < CROP_MIN) return;
+  // Cut the box out on the phone so only that part of the photo is uploaded.
+  const shrink = Math.min(1, CROP_MAX / Math.max(box.width, box.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(box.width * shrink));
+  canvas.height = Math.max(1, Math.round(box.height * shrink));
+  canvas.getContext("2d").drawImage(crop.image, box.left, box.top, box.width, box.height,
+    0, 0, canvas.width, canvas.height);
+  closeCropper();
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      dateScanStatus.textContent = "裁切失敗，請改用整張照片或手動填寫。";
+      return;
+    }
+    scanDateFile(new File([blob], "date-crop.png", { type: "image/png" }), "crop");
+  }, "image/png");
+});
+byId("date-crop-whole").addEventListener("click", () => {
+  const file = crop?.file;
+  closeCropper();
+  scanDateFile(file, "full");
+});
+byId("date-crop-cancel").addEventListener("click", closeCropper);
+
+for (const input of [datePhoto, dateGallery]) {
+  input.addEventListener("change", () => {
+    const file = input.files[0];
+    input.value = "";
+    openCropper(file);
+  });
+}
+byId("date-gallery-button").addEventListener("click", () => dateGallery.click());
 
 itemForm.addEventListener("submit", (event) => {
   event.preventDefault();

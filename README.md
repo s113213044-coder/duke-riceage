@@ -26,7 +26,7 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 
 1. 建立帳號或登入。
 2. 點「開啟鏡頭即時掃碼」，允許相機並將一個條碼對準畫面中央。讀到後會自動查商品並關閉鏡頭。手機需從 HTTPS 網址開啟即時相機。也可以拍照、從相簿上傳，或手動輸入條碼。若是新商品，輸入品名。
-3. 拍攝包裝上的日期，或直接在「核對日期」欄位輸入。日期類型預設為有效日期。辨識結果可修正，確認入庫後，同一帳號再次上傳同一張照片會帶入修正後的日期。
+3. 拍攝包裝上的日期，或按「從相簿選日期照片」，也可以直接在「核對日期」欄位輸入。選好照片後用手指拖一個框框住日期那一行，再按「用框選範圍辨識」，只會上傳框內的範圍，成分表、電話、改版日期等其他數字不會被讀進來，點陣印字也比整張辨識容易讀到。不想框可按「不框，用整張」。日期類型預設為有效日期。辨識結果可修正，確認入庫後，同一帳號再次上傳同一張照片（或同一個框選範圍）會帶入修正後的日期。
 4. 選擇存放位置與私人或共用，再按「申請入庫」。待確認畫面中按「確認入庫」才會寫入商品及庫存。按「取消」會保留原庫存。
 5. 在庫存清單按「申請取出」，再按「確認取出」。其他帳號無法取出私人食物。每次只能有一筆待確認操作，可以登入原帳號繼續或取消。
 
@@ -57,7 +57,7 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 | API | 用途 |
 | --- | --- |
 | `POST /api/register`、`/api/login`、`/api/logout` | 帳號與登入工作階段 |
-| `POST /api/scan`、`/api/scan-dates` | multipart 的 `photo` 欄位傳圖片。掃條碼時可加 `barcode_only=1` 跳過同張照片的日期辨識 |
+| `POST /api/scan`、`/api/scan-dates` | multipart 的 `photo` 欄位傳圖片。掃條碼時可加 `barcode_only=1` 跳過同張照片的日期辨識。`/api/scan-dates` 可帶 `kind`（expiry 或 manufacture）及 `region`（full 為整張、crop 為框選後的小圖），其他值回 400 `invalid_field` |
 | `GET /api/products/<barcode>` | 驗證手動輸入的條碼並查商品 |
 | `GET /api/products/<barcode>/expiry-estimate` | 提供 `manufactured_on`，用已保存的期限推算，也可帶 `period` 及 `unit`（years、months 或 days）試算 |
 | `GET /api/inventory`、`/api/state`、`/api/light` | 查庫存、介面狀態與效期燈號 |
@@ -71,6 +71,13 @@ python -m flask --app app run --host=0.0.0.0 --port=5088
 申請入庫另需 `barcode`、`expiry_date`（YYYY-MM-DD），並可帶 `private` 布林值、新商品的 `name` 與 `storage_area`（freezer、upper、lower、door 或 unassigned）。申請取出需帶 `inventory_id`。除註冊和登入外，各 API 需帶登入後的工作階段 Cookie。
 
 燈號硬體讀 `/api/light` 時不需帳號：在伺服器設定 `BARCODE_DEVICE_TOKEN`，請求帶 `Authorization: Bearer <token>`。這個 token 只能讀燈號。
+
+## 安全性
+
+- SQL 注入：所有使用者輸入（帳號、品名、條碼、效期、後台搜尋）都以參數 `?` 傳給 SQLite，不會拼進 SQL 字串。後台的資料表名稱只接受程式內建的清單。日期辨識的 `kind`、`region` 只接受固定值。
+- XSS：手機頁面用 `textContent` 顯示資料，後台由 Jinja 自動轉義，品名填 `<script>` 只會顯示成文字。
+- 上傳：只收 JPG 與 PNG，單檔上限 16 MB，超過 5000 萬像素拒收；同時辨識的照片數有上限。框選在手機上完成，伺服器只收到裁好的圖片，不收座標。
+- 帳號：註冊需要邀請碼，邀請碼錯太多次暫停註冊，同一帳號登入失敗 5 次暫停登入，詳見上方說明。
 
 ## 管理後台
 

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import sqlite3
 from calendar import monthrange
+from collections import Counter
 import io
 import json
 import os
@@ -28,7 +29,7 @@ except ImportError:
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-fixes-20261208-1"
+BUILD_ID = "inventory-fixes-20261208-2"
 ROOT = Path(__file__).resolve().parent
 # Each scan starts Node or Tesseract and loads an OCR model. Limit how many run
 # at once so a few simultaneous uploads cannot exhaust a Raspberry Pi's memory.
@@ -177,6 +178,8 @@ def date_ocr(images, timeout, mode=None):
         if mode == "dot-batch":
             command.extend(("-l", "eng", "--psm", "7",
                             "-c", "tessedit_char_whitelist=0123456789./:- "))
+        elif mode == "line-batch":
+            command.extend(("-l", "eng+chi_tra", "--psm", "6"))
         else:
             command.extend(("-l", "eng+chi_tra", "--psm", "11",
                             "-c", f"thresholding_method={2 if mode else 0}"))
@@ -388,6 +391,10 @@ def read_dates(image, retry=False, manufacture_photo=False):
     reads = [classified_dates(text, manufacture_photo) for text in date_ocr((preview,), 14)]
     if retry and not any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
         reads.extend(retry_date_reads(image, preview, manufacture_photo))
+    return dates_result(reads, manufacture_photo)
+
+
+def dates_result(reads, manufacture_photo):
     dates, quality = expiry_candidates(reads, manufacture_photo)
     made = set().union(*(read["made"] for read in reads))
     if manufacture_photo and not made:
@@ -399,6 +406,69 @@ def read_dates(image, retry=False, manufacture_photo=False):
                 manufacture_month_days=sorted(partial), ocr_available=bool(reads),
                 observed_dates=dict(expiry=sorted(labeled_expiry), manufacture=sorted(made),
                                     unlabeled=sorted(unlabeled), month_days=sorted(partial)))
+
+
+DATE_KINDS = ("expiry", "manufacture")
+DATE_REGIONS = ("full", "crop")
+
+
+def boxed_date_image(image):
+    # The phone sends only the area the user boxed: usually one or two short
+    # rows. Enlarge small boxes so digits are tall enough for Tesseract and add
+    # a margin in the background colour so edge glyphs are not cut off.
+    width, height = image.size
+    ratio = min(4.0, 1400 / max(width, height))
+    if ratio < 1 and max(width, height) <= 2000:
+        ratio = 1
+    if ratio != 1:
+        size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    image = ImageOps.autocontrast(image, cutoff=1)
+    margin = max(12, image.height // 6)
+    background = int(ImageStat.Stat(image).median[0])
+    return ImageOps.expand(image, border=margin, fill=background)
+
+
+def boxed_dot_images(image):
+    # Inkjet date codes are rows of separate dots. Blur them into solid strokes,
+    # then cut to black and white, at a few sizes because the dot pitch varies.
+    for height, spread in ((130, 0.06), (130, 0.08), (130, 0.1), (90, 0.08), (60, 0.1)):
+        ratio = height / image.height
+        resized = image.resize((max(1, round(image.width * ratio)), height), Image.Resampling.LANCZOS)
+        merged = ImageOps.autocontrast(resized.filter(ImageFilter.GaussianBlur(height * spread / 2)), cutoff=2)
+        cut = ImageStat.Stat(merged).mean[0] * 0.85
+        yield ImageOps.expand(merged.point(lambda value: 0 if value < cut else 255), border=20, fill=255)
+
+
+def most_read(reads):
+    # Each variant may misread a digit differently; keep the date read most often.
+    counts = Counter(day for read in reads for kind in ("expiry", "made", "unknown") for day in read[kind])
+    if not counts:
+        return reads
+    top = max(counts.values())
+    keep = {day for day, count in counts.items() if count == top}
+    return [read for read in reads if (read["expiry"] | read["made"] | read["unknown"]) & keep]
+
+
+def read_boxed_dates(image, retry=False, manufacture_photo=False):
+    boxed = boxed_date_image(image)
+    variants = [boxed]
+    if min(boxed.size) >= 60:
+        roll = (date_alignment(boxed) + 45) % 90 - 45
+        if abs(roll) >= 2:
+            variants.append(rotate_image(boxed, roll, fill=int(ImageStat.Stat(boxed).median[0])))
+    # A box may hold a label and a date ("有效日期 2027.03.15") or two rows, so
+    # read it as one block first; then as a single line of digits only.
+    reads = [classified_dates(text, manufacture_photo) for text in date_ocr(variants, 14, "line-batch")]
+    found = lambda: any(read[kind] for read in reads for kind in ("expiry", "made", "unknown"))
+    if not found():
+        # Digits only, one line: plain first, then with ink dots joined.
+        texts = date_ocr([boxed, *boxed_dot_images(image)], 24, "dot-batch")
+        reads = most_read([classified_dates(text, manufacture_photo) for text in texts])
+    if not found() and retry:
+        # Fall back to the whole-photo reader, which also handles ink-dot prints.
+        return read_dates(image, retry=True, manufacture_photo=manufacture_photo)
+    return dates_result(reads, manufacture_photo)
 
 
 def retry_date_reads(image, preview, manufacture_photo):
@@ -480,11 +550,15 @@ def scan():
 @api.post("/scan-dates")
 @limit_scans
 def scan_dates():
+    # Only fixed words are accepted; none of these fields are ever put into SQL text.
+    kind = request.form.get("kind", "expiry")
+    region = request.form.get("region", "full")
+    if kind not in DATE_KINDS or region not in DATE_REGIONS:
+        return error("invalid_field", 400)
+    barcode = request.form.get("barcode", "")[:20]
     image, failure = read_photo()
     if failure is not None:
         return failure
-    barcode = request.form.get("barcode", "")
-    kind = "manufacture" if request.form.get("kind") == "manufacture" else "expiry"
     account_id = session["account_id"]
     image_hash = None
     saved = None
@@ -509,7 +583,8 @@ def scan_dates():
                       manufacture_candidates=read["manufacture"], manufacture_month_days=[],
                       date_quality="review", ocr_available=True, from_correction=True)
     else:
-        result = read_dates(image, retry=True, manufacture_photo=kind == "manufacture")
+        reader = read_boxed_dates if region == "crop" else read_dates
+        result = reader(image, retry=True, manufacture_photo=kind == "manufacture")
     if not result["ocr_available"]:
         return error("ocr_unavailable", 503)
     if image_hash and any(result["observed_dates"][key] for key in ("expiry", "manufacture", "unlabeled")):
