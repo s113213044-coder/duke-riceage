@@ -35,6 +35,14 @@ const errors = {
   invalid_username: "請輸入 2 到 32 字的帳號，可用文字、數字、底線、點或連字號。",
   invalid_password: "密碼長度需為 8 到 128 字。",
   username_taken: "這個帳號已存在，請登入或換個名稱。",
+  registration_closed: "目前不開放建立帳號，請向管理員索取帳號。",
+  invalid_invite_code: "邀請碼不正確，請向管理員確認。",
+  too_many_attempts: "登入失敗次數過多，請 15 分鐘後再試。",
+  too_many_register_attempts: "邀請碼錯誤次數過多，暫停註冊 15 分鐘，請稍後再試。",
+  scanner_busy: "辨識服務正在處理其他照片，請稍後再試。",
+  database_busy: "系統忙碌中，請稍後再試。",
+  has_private_items: "冰箱裡還有你的私人食物，請先取出再刪除帳號。",
+  product_not_found: "找不到這個商品。",
   login_required: "請先登入。",
   invalid_image: "請拍攝或選擇 JPG 或 PNG 圖片。",
   image_too_large: "圖片尺寸過大，請改用較小的圖片。",
@@ -55,6 +63,7 @@ const errors = {
   access_denied: "權限不足。這件私人食物或這筆操作不屬於你。",
   inventory_not_found: "這件食物已不在庫存中。",
   operation_finished: "這筆操作已結束。",
+  invalid_field: "送出的資料格式不正確，請重新整理頁面後再試。",
 };
 
 function show(text, isError = false) {
@@ -125,9 +134,57 @@ function renderItems(items) {
       show("");
     }));
     row.append(label, button);
+    if (item.can_edit_expiry || item.can_rename) {
+      const edit = document.createElement("button");
+      edit.className = "secondary";
+      edit.textContent = "修改";
+      edit.addEventListener("click", () => run(() => editItem(item)));
+      row.append(edit);
+    }
     list.append(row);
   }
 }
+
+async function editItem(item) {
+  const changes = [];
+  if (item.can_edit_expiry) {
+    const expiry = prompt("修改 " + item.name + " 的效期（YYYY-MM-DD），不改請按取消", item.expiry_date || "");
+    if (expiry !== null && expiry.trim() && expiry.trim() !== item.expiry_date) {
+      await post("/inventory/" + item.inventory_id + "/expiry", { expiry_date: expiry.trim() });
+      changes.push("效期");
+    }
+  }
+  if (item.can_rename) {
+    const name = prompt("修改商品名稱（同條碼的商品都會改），不改請按取消", item.name);
+    if (name !== null && name.trim() && name.trim() !== item.name) {
+      await post("/products/" + item.barcode + "/name", { name: name.trim() });
+      changes.push("品名");
+    }
+  }
+  await refresh();
+  show(changes.length ? "已修改" + changes.join("和") + "。" : "");
+}
+
+byId("account-settings-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const current_password = byId("current-password").value;
+  run(async () => {
+    if (event.submitter?.value === "delete") {
+      if (!confirm("確定刪除帳號？刪除後無法復原，操作紀錄會顯示為「已刪除」。")) return;
+      await post("/account/delete", { password: current_password });
+      byId("account-settings-form").reset();
+      signedOut();
+      show("帳號已刪除。");
+      return;
+    }
+    const new_password = byId("new-password").value;
+    if (new_password.length < 8) throw new Error(errors.invalid_password, { cause: "invalid_password" });
+    await post("/account/password", { current_password, new_password });
+    byId("account-settings-form").reset();
+    byId("account-settings").open = false;
+    show("密碼已修改，其他裝置需要重新登入。");
+  });
+});
 
 byId("inventory-filter").addEventListener("change", () => {
   if (current) renderItems(current.items);
@@ -151,6 +208,9 @@ function render(state) {
   light.textContent = { red: "紅燈 · 有食物逾期", yellow: "黃燈 · 有食物即將到期", off: "無效期警示" }[state.light.color];
   const op = state.pending;
   byId("pending").hidden = !state.busy || Boolean(op);
+  const minutes = Math.floor(state.pending_timeout / 60), seconds = state.pending_timeout % 60;
+  byId("pending-timeout").textContent = (minutes ? minutes + (seconds ? " 分 " : " 分鐘") : "") + (seconds ? seconds + " 秒" : "");
+  byId("admin-release").hidden = !state.blocking_operation || Boolean(op);
   byId("pending-details").textContent = op
     ? (op.action === "in" ? "入庫 " : "取出 ") + op.name + " · " + state.storage_areas[op.storage_area] +
       (op.expiry_date ? " · " + op.expiry_date : "")
@@ -185,6 +245,8 @@ function signedOut() {
   if (pendingDialog.open) pendingDialog.close();
   passkeySettings.open = false;
   byId("passkey-form").reset();
+  byId("account-settings").open = false;
+  byId("account-settings-form").reset();
   clearPasskeySetup();
   current = null;
   stopLiveScan();
@@ -227,12 +289,20 @@ accountForm.addEventListener("submit", (event) => {
   run(async () => {
     await post("/" + (event.submitter?.value || "login"), {
       username: byId("username").value.trim(), password: byId("password").value,
+      invite_code: byId("invite-code").value.trim(),
     });
     accountForm.reset();
     await refresh();
     show("");
   });
 });
+
+byId("admin-release").addEventListener("click", () => run(async () => {
+  if (!current?.blocking_operation || !confirm("取消另一個帳號尚未確認的操作？")) return;
+  await post("/operations/" + current.blocking_operation + "/cancel");
+  await refresh();
+  show("已取消卡住的操作。");
+}));
 
 byId("logout").addEventListener("click", () => run(async () => {
   await post("/logout");
@@ -486,6 +556,7 @@ function setProduct(result) {
 }
 
 function clearItem() {
+  closeCropper();
   itemForm.hidden = true;
   itemForm.reset();
   setDatePreview();
@@ -686,9 +757,16 @@ byId("stop-live-scan").addEventListener("click", stopLiveScan);
 window.addEventListener("pagehide", stopLiveScan);
 
 const datePhoto = byId("date-photo");
-datePhoto.addEventListener("change", async () => {
-  const file = datePhoto.files[0];
-  datePhoto.value = "";
+const dateGallery = byId("date-gallery-photo");
+const cropper = byId("date-cropper");
+const cropCanvas = byId("date-crop-canvas");
+const cropUse = byId("date-crop-use");
+// Smallest box worth sending, in photo pixels, and the largest side sent.
+const CROP_MIN = 16;
+const CROP_MAX = 2000;
+let crop;
+
+async function scanDateFile(file, region) {
   if (!file || !selection) return;
   const revision = ++dateScanRevision;
   const kind = dateKind.value;
@@ -699,9 +777,9 @@ datePhoto.addEventListener("change", async () => {
   ++estimateRevision;
   clearTimeout(estimateTimer);
   showDateResult();
-  status.textContent = "正在辨識日期…";
+  status.textContent = region === "crop" ? "正在辨識框選範圍…" : "正在辨識日期…";
   try {
-    const result = await upload("/scan-dates", file, [], { kind, barcode: selection.barcode });
+    const result = await upload("/scan-dates", file, [], { kind, region, barcode: selection.barcode });
     if (revision !== dateScanRevision) return;
     scanningDate = false;
     readDateResult(result);
@@ -711,7 +789,145 @@ datePhoto.addEventListener("change", async () => {
     updateDateResult();
     status.textContent = error.cause ? error.message : "日期照片未完成上傳，請重拍或手動填寫。";
   }
+}
+
+function closeCropper() {
+  if (crop) URL.revokeObjectURL(crop.url);
+  crop = undefined;
+  cropper.hidden = true;
+  cropUse.disabled = true;
+}
+
+function cropBox() {
+  // The dragged box in photo pixels, clamped to the photo.
+  if (!crop?.start || !crop.end) return null;
+  const { image, scale } = crop;
+  const clamp = (value, limit) => Math.min(limit, Math.max(0, Math.round(value * scale)));
+  const left = clamp(Math.min(crop.start.x, crop.end.x), image.naturalWidth);
+  const right = clamp(Math.max(crop.start.x, crop.end.x), image.naturalWidth);
+  const top = clamp(Math.min(crop.start.y, crop.end.y), image.naturalHeight);
+  const bottom = clamp(Math.max(crop.start.y, crop.end.y), image.naturalHeight);
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+function drawCrop() {
+  const { image, scale } = crop;
+  const context = cropCanvas.getContext("2d");
+  const ratio = cropCanvas.width / (image.naturalWidth / scale);
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.drawImage(image, 0, 0, cropCanvas.width, cropCanvas.height);
+  const box = cropBox();
+  cropUse.disabled = !box || box.width < CROP_MIN || box.height < CROP_MIN;
+  if (!box || !box.width || !box.height) return;
+  const toCanvas = cropCanvas.width / image.naturalWidth;
+  const [x, y, w, h] = [box.left, box.top, box.width, box.height].map((value) => value * toCanvas);
+  context.fillStyle = "rgb(0 0 0 / .5)";
+  context.beginPath();
+  context.rect(0, 0, cropCanvas.width, cropCanvas.height);
+  context.rect(x, y, w, h);
+  context.fill("evenodd");
+  context.lineWidth = Math.max(2, 2 * ratio);
+  context.strokeStyle = "#ffd84d";
+  context.strokeRect(x, y, w, h);
+}
+
+function openCropper(file) {
+  if (!file || !selection) return;
+  closeCropper();
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  crop = { file, url, image };
+  image.addEventListener("load", () => {
+    if (crop?.image !== image) return;
+    cropper.hidden = false;
+    // Measure the full column width, not the size left from the last photo.
+    cropCanvas.style.width = cropCanvas.style.height = "";
+    // Browsers apply the photo's EXIF rotation when drawing an <img>.
+    const width = cropCanvas.clientWidth || 320;
+    const shown = Math.min(width, image.naturalWidth);
+    const height = Math.min(window.innerHeight * 0.6, shown * image.naturalHeight / image.naturalWidth);
+    const cssWidth = height * image.naturalWidth / image.naturalHeight;
+    const dpr = window.devicePixelRatio || 1;
+    cropCanvas.style.width = cssWidth + "px";
+    cropCanvas.style.height = height + "px";
+    cropCanvas.width = Math.round(cssWidth * dpr);
+    cropCanvas.height = Math.round(height * dpr);
+    crop.scale = image.naturalWidth / cssWidth;
+    drawCrop();
+    cropper.scrollIntoView({ block: "nearest" });
+  }, { once: true });
+  image.addEventListener("error", () => {
+    if (crop?.image !== image) return;
+    closeCropper();
+    dateScanStatus.textContent = "無法開啟這張照片，請改用 JPG 或 PNG。";
+  }, { once: true });
+  image.src = url;
+}
+
+function cropPoint(event) {
+  const rect = cropCanvas.getBoundingClientRect();
+  return {
+    x: Math.min(rect.width, Math.max(0, event.clientX - rect.left)),
+    y: Math.min(rect.height, Math.max(0, event.clientY - rect.top)),
+  };
+}
+
+cropCanvas.addEventListener("pointerdown", (event) => {
+  if (!crop?.scale) return;
+  event.preventDefault();
+  cropCanvas.setPointerCapture(event.pointerId);
+  crop.start = crop.end = cropPoint(event);
+  crop.dragging = true;
+  drawCrop();
 });
+cropCanvas.addEventListener("pointermove", (event) => {
+  if (!crop?.dragging) return;
+  crop.end = cropPoint(event);
+  drawCrop();
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  cropCanvas.addEventListener(type, (event) => {
+    if (!crop?.dragging) return;
+    crop.end = cropPoint(event);
+    crop.dragging = false;
+    drawCrop();
+  });
+}
+
+cropUse.addEventListener("click", () => {
+  const box = cropBox();
+  if (!crop || !box || box.width < CROP_MIN || box.height < CROP_MIN) return;
+  // Cut the box out on the phone so only that part of the photo is uploaded.
+  const shrink = Math.min(1, CROP_MAX / Math.max(box.width, box.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(box.width * shrink));
+  canvas.height = Math.max(1, Math.round(box.height * shrink));
+  canvas.getContext("2d").drawImage(crop.image, box.left, box.top, box.width, box.height,
+    0, 0, canvas.width, canvas.height);
+  closeCropper();
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      dateScanStatus.textContent = "裁切失敗，請改用整張照片或手動填寫。";
+      return;
+    }
+    scanDateFile(new File([blob], "date-crop.png", { type: "image/png" }), "crop");
+  }, "image/png");
+});
+byId("date-crop-whole").addEventListener("click", () => {
+  const file = crop?.file;
+  closeCropper();
+  scanDateFile(file, "full");
+});
+byId("date-crop-cancel").addEventListener("click", closeCropper);
+
+for (const input of [datePhoto, dateGallery]) {
+  input.addEventListener("change", () => {
+    const file = input.files[0];
+    input.value = "";
+    openCropper(file);
+  });
+}
+byId("date-gallery-button").addEventListener("click", () => dateGallery.click());
 
 itemForm.addEventListener("submit", (event) => {
   event.preventDefault();

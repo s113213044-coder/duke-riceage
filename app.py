@@ -1,13 +1,17 @@
 import base64
 import hashlib
+import sqlite3
+from calendar import monthrange
+from collections import Counter
 import io
 import json
 import os
 import re
 import subprocess
+import threading
 import unicodedata
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from itertools import islice
 from pathlib import Path
 
@@ -25,8 +29,24 @@ except ImportError:
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-passkeys-browser-20261129-1"
+BUILD_ID = "inventory-fixes-20261208-2"
 ROOT = Path(__file__).resolve().parent
+# Each scan starts Node or Tesseract and loads an OCR model. Limit how many run
+# at once so a few simultaneous uploads cannot exhaust a Raspberry Pi's memory.
+SCAN_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("BARCODE_SCAN_SLOTS", "1"))))
+SCAN_WAIT_SECONDS = 30
+
+
+def limit_scans(view):
+    def wrapped(*args, **kwargs):
+        if not SCAN_SLOTS.acquire(timeout=SCAN_WAIT_SECONDS):
+            return error("scanner_busy", 503)
+        try:
+            return view(*args, **kwargs)
+        finally:
+            SCAN_SLOTS.release()
+    wrapped.__name__ = view.__name__
+    return wrapped
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),
     "reader.wasm": ("reader/zxing_reader.wasm", "application/wasm"),
@@ -158,6 +178,8 @@ def date_ocr(images, timeout, mode=None):
         if mode == "dot-batch":
             command.extend(("-l", "eng", "--psm", "7",
                             "-c", "tessedit_char_whitelist=0123456789./:- "))
+        elif mode == "line-batch":
+            command.extend(("-l", "eng+chi_tra", "--psm", "6"))
         else:
             command.extend(("-l", "eng+chi_tra", "--psm", "11",
                             "-c", f"thresholding_method={2 if mode else 0}"))
@@ -190,6 +212,50 @@ DATE_LABEL = re.compile(
     r"|(?P<made>\b(?:MFG|MFD|MANUFACTURED|PROD(?:UCTION)?)(?![A-Za-z])|製造|生產)", re.IGNORECASE
 )
 MONTH_DAY = re.compile(r"(?<![0-9])([0-9]{1,2})\s*[-./月]\s*([0-9]{1,2})(?:日)?(?![0-9])")
+# Formats with the year last or abbreviated. These are ambiguous, so every valid
+# reading becomes a candidate and the user picks one when there is more than one.
+# 12/06/2027: day/month/year (European imports) or month/day/year (US imports).
+YEAR_LAST = re.compile(
+    r"(?<![0-9./-])([0-9]{1,2})[ \t]*[-./][ \t]*([0-9]{1,2})[ \t]*[-./][ \t]*(20[0-9]{2})(?![0-9])"
+)
+# 27.06.12: year.month.day (Asian packaging) or day.month.year (European packaging).
+SHORT_YEAR = re.compile(r"(?<![0-9./-])([0-9]{2})[-./]([0-9]{2})[-./]([0-9]{2})(?![0-9]|[-./][0-9])")
+# 06/2027 or 2027/06: best before the end of that month.
+MONTH_YEAR = re.compile(
+    r"(?<![0-9./-])(?:([0-9]{1,2})[ \t]*[-./][ \t]*(20[0-9]{2})|(20[0-9]{2})[ \t]*[-./年][ \t]*([0-9]{1,2})月?)"
+    r"(?![0-9]|[ \t]*[-./月][ \t]*[0-9])"
+)
+
+
+def valid_dates(*parts, earliest_year=2000):
+    dates = []
+    for year, month, day in parts:
+        try:
+            value = date(year, month, day).isoformat()
+        except ValueError:
+            continue
+        if year >= earliest_year and value not in dates:
+            dates.append(value)
+    return dates
+
+
+def other_date_formats(line):
+    for match in YEAR_LAST.finditer(line):
+        first, second, year = map(int, match.groups())
+        yield match, valid_dates((year, second, first), (year, first, second))
+    for match in SHORT_YEAR.finditer(line):
+        first, middle, last = map(int, match.groups())
+        # Expiry dates are recent, which rules out readings with a year before 2020.
+        yield match, valid_dates((2000 + first, middle, last), (2000 + last, middle, first), earliest_year=2020)
+    for match in MONTH_YEAR.finditer(line):
+        month, year, year_first, month_second = match.groups()
+        year, month = (int(year), int(month)) if year else (int(year_first), int(month_second))
+        if 1 <= month <= 12:
+            yield match, valid_dates((year, month, monthrange(year, month)[1]))
+
+
+def overlaps(span, spans):
+    return any(span.start() < other.end() and other.start() < span.end() for other in spans)
 
 
 def classified_dates(text, manufacture_photo=False):
@@ -201,13 +267,8 @@ def classified_dates(text, manufacture_photo=False):
         if not line.strip():
             continue
         labels = list(DATE_LABEL.finditer(line))
-        matches = list(DATE_PATTERN.finditer(line))
-        for match in matches:
-            preceding = [label for label in labels if label.end() <= match.start()]
-            kind = preceding[-1].lastgroup if preceding else next_label
-            # A trailing label applies only when the line contains one date and one label.
-            if not preceding and len(labels) == len(matches) == 1:
-                kind = labels[0].lastgroup
+        readings = []
+        for match in DATE_PATTERN.finditer(line):
             compact_year, compact_month, compact_day, year, month, day = match.groups()
             try:
                 year_number = int(compact_year or year)
@@ -216,9 +277,20 @@ def classified_dates(text, manufacture_photo=False):
                 candidate = date(year_number, int(compact_month or month), int(compact_day or day)).isoformat()
             except ValueError:
                 continue
-            found[kind].add(candidate)
+            readings.append((match, [candidate]))
+        for match, candidates in other_date_formats(line):
+            if candidates and not overlaps(match, [span for span, _ in readings]):
+                readings.append((match, candidates))
+        spans = [span for span, _ in readings]
+        for match, candidates in readings:
+            preceding = [label for label in labels if label.end() <= match.start()]
+            kind = preceding[-1].lastgroup if preceding else next_label
+            # A trailing label applies only when the line contains one date and one label.
+            if not preceding and len(labels) == len(readings) == 1:
+                kind = labels[0].lastgroup
+            found[kind].update(candidates)
         for partial in MONTH_DAY.finditer(line):
-            if any(partial.start() < match.end() and match.start() < partial.end() for match in matches):
+            if overlaps(partial, spans):
                 continue
             preceding = [label for label in labels if label.end() <= partial.start()]
             kind = preceding[-1].lastgroup if preceding else next_label
@@ -227,7 +299,7 @@ def classified_dates(text, manufacture_photo=False):
                     found["partial_made"].add(date(2000, *map(int, partial.groups())).strftime("%m-%d"))
                 except ValueError:
                     continue
-        next_label = labels[-1].lastgroup if labels and not matches else "unknown"
+        next_label = labels[-1].lastgroup if labels and not readings else "unknown"
     return found
 
 
@@ -319,6 +391,10 @@ def read_dates(image, retry=False, manufacture_photo=False):
     reads = [classified_dates(text, manufacture_photo) for text in date_ocr((preview,), 14)]
     if retry and not any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
         reads.extend(retry_date_reads(image, preview, manufacture_photo))
+    return dates_result(reads, manufacture_photo)
+
+
+def dates_result(reads, manufacture_photo):
     dates, quality = expiry_candidates(reads, manufacture_photo)
     made = set().union(*(read["made"] for read in reads))
     if manufacture_photo and not made:
@@ -330,6 +406,69 @@ def read_dates(image, retry=False, manufacture_photo=False):
                 manufacture_month_days=sorted(partial), ocr_available=bool(reads),
                 observed_dates=dict(expiry=sorted(labeled_expiry), manufacture=sorted(made),
                                     unlabeled=sorted(unlabeled), month_days=sorted(partial)))
+
+
+DATE_KINDS = ("expiry", "manufacture")
+DATE_REGIONS = ("full", "crop")
+
+
+def boxed_date_image(image):
+    # The phone sends only the area the user boxed: usually one or two short
+    # rows. Enlarge small boxes so digits are tall enough for Tesseract and add
+    # a margin in the background colour so edge glyphs are not cut off.
+    width, height = image.size
+    ratio = min(4.0, 1400 / max(width, height))
+    if ratio < 1 and max(width, height) <= 2000:
+        ratio = 1
+    if ratio != 1:
+        size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    image = ImageOps.autocontrast(image, cutoff=1)
+    margin = max(12, image.height // 6)
+    background = int(ImageStat.Stat(image).median[0])
+    return ImageOps.expand(image, border=margin, fill=background)
+
+
+def boxed_dot_images(image):
+    # Inkjet date codes are rows of separate dots. Blur them into solid strokes,
+    # then cut to black and white, at a few sizes because the dot pitch varies.
+    for height, spread in ((130, 0.06), (130, 0.08), (130, 0.1), (90, 0.08), (60, 0.1)):
+        ratio = height / image.height
+        resized = image.resize((max(1, round(image.width * ratio)), height), Image.Resampling.LANCZOS)
+        merged = ImageOps.autocontrast(resized.filter(ImageFilter.GaussianBlur(height * spread / 2)), cutoff=2)
+        cut = ImageStat.Stat(merged).mean[0] * 0.85
+        yield ImageOps.expand(merged.point(lambda value: 0 if value < cut else 255), border=20, fill=255)
+
+
+def most_read(reads):
+    # Each variant may misread a digit differently; keep the date read most often.
+    counts = Counter(day for read in reads for kind in ("expiry", "made", "unknown") for day in read[kind])
+    if not counts:
+        return reads
+    top = max(counts.values())
+    keep = {day for day, count in counts.items() if count == top}
+    return [read for read in reads if (read["expiry"] | read["made"] | read["unknown"]) & keep]
+
+
+def read_boxed_dates(image, retry=False, manufacture_photo=False):
+    boxed = boxed_date_image(image)
+    variants = [boxed]
+    if min(boxed.size) >= 60:
+        roll = (date_alignment(boxed) + 45) % 90 - 45
+        if abs(roll) >= 2:
+            variants.append(rotate_image(boxed, roll, fill=int(ImageStat.Stat(boxed).median[0])))
+    # A box may hold a label and a date ("有效日期 2027.03.15") or two rows, so
+    # read it as one block first; then as a single line of digits only.
+    reads = [classified_dates(text, manufacture_photo) for text in date_ocr(variants, 14, "line-batch")]
+    found = lambda: any(read[kind] for read in reads for kind in ("expiry", "made", "unknown"))
+    if not found():
+        # Digits only, one line: plain first, then with ink dots joined.
+        texts = date_ocr([boxed, *boxed_dot_images(image)], 24, "dot-batch")
+        reads = most_read([classified_dates(text, manufacture_photo) for text in texts])
+    if not found() and retry:
+        # Fall back to the whole-photo reader, which also handles ink-dot prints.
+        return read_dates(image, retry=True, manufacture_photo=manufacture_photo)
+    return dates_result(reads, manufacture_photo)
 
 
 def retry_date_reads(image, preview, manufacture_photo):
@@ -385,6 +524,7 @@ def product_by_barcode(barcode):
 
 
 @api.post("/scan")
+@limit_scans
 def scan():
     image, failure = read_photo()
     if failure is not None:
@@ -408,12 +548,17 @@ def scan():
 
 
 @api.post("/scan-dates")
+@limit_scans
 def scan_dates():
+    # Only fixed words are accepted; none of these fields are ever put into SQL text.
+    kind = request.form.get("kind", "expiry")
+    region = request.form.get("region", "full")
+    if kind not in DATE_KINDS or region not in DATE_REGIONS:
+        return error("invalid_field", 400)
+    barcode = request.form.get("barcode", "")[:20]
     image, failure = read_photo()
     if failure is not None:
         return failure
-    barcode = request.form.get("barcode", "")
-    kind = "manufacture" if request.form.get("kind") == "manufacture" else "expiry"
     account_id = session["account_id"]
     image_hash = None
     saved = None
@@ -438,7 +583,8 @@ def scan_dates():
                       manufacture_candidates=read["manufacture"], manufacture_month_days=[],
                       date_quality="review", ocr_available=True, from_correction=True)
     else:
-        result = read_dates(image, retry=True, manufacture_photo=kind == "manufacture")
+        reader = read_boxed_dates if region == "crop" else read_dates
+        result = reader(image, retry=True, manufacture_photo=kind == "manufacture")
     if not result["ocr_available"]:
         return error("ocr_unavailable", 503)
     if image_hash and any(result["observed_dates"][key] for key in ("expiry", "manufacture", "unlabeled")):
@@ -467,7 +613,8 @@ def scan_dates():
 def create_app(db_path=None):
     app = Flask(__name__)
     app.json.ensure_ascii = False
-    app.config.update(MAX_CONTENT_LENGTH=16 * 1024 * 1024, SESSION_COOKIE_SAMESITE="Strict")
+    app.config.update(MAX_CONTENT_LENGTH=16 * 1024 * 1024, SESSION_COOKIE_SAMESITE="Strict",
+                      SESSION_COOKIE_SECURE=os.environ.get("BARCODE_HTTPS_ONLY") == "1")
     db_path = db_path or os.environ.get("BARCODE_DB") or ROOT / "demo.sqlite3"
     app.config.update(DATABASE=db_path, SECRET_KEY=initialize(db_path))
     app.config["PASSKEY_ORIGIN"] = (
@@ -494,6 +641,29 @@ def create_app(db_path=None):
                 )
         click.echo("Demo product and inventory initialized.")
 
+    @app.cli.command("backup")
+    @click.option("--dir", "backup_dir", type=click.Path(file_okay=False, path_type=Path),
+                  default=lambda: os.environ.get("BARCODE_BACKUP_DIR") or ROOT / "backups",
+                  show_default="BARCODE_BACKUP_DIR or ./backups")
+    @click.option("--keep", type=click.IntRange(min=1), default=14, show_default=True,
+                  help="Number of newest backups to keep.")
+    def backup(backup_dir, keep):
+        """Copy the database while the website keeps running."""
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        target = backup_dir / f"fridge-{datetime.now():%Y%m%d-%H%M%S}.sqlite3"
+        partial = target.with_suffix(".partial")
+        # The backup API includes writes still in the WAL file, which a plain file copy can miss.
+        with closing(connect(db_path)) as source, closing(sqlite3.connect(partial)) as copy:
+            source.backup(copy)
+            copy.execute("PRAGMA journal_mode = DELETE")
+            if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise click.ClickException(f"Integrity check failed; kept {partial} for inspection.")
+        partial.replace(target)
+        old_backups = sorted(backup_dir.glob("fridge-*.sqlite3"), reverse=True)[keep:]
+        for old in old_backups:
+            old.unlink()
+        click.echo(f"Backup written to {target} ({len(old_backups)} old backups removed).")
+
     @app.get("/")
     def home():
         return render_template("mobile.html", storage_areas=STORAGE_AREAS, build_id=BUILD_ID,
@@ -516,5 +686,12 @@ def create_app(db_path=None):
     @app.errorhandler(413)
     def too_large(_exception):
         return error("upload_too_large", 413)
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def database_busy(exception):
+        # Still locked after the connection timeout: ask the phone to retry instead of a 500.
+        if "locked" in str(exception) or "busy" in str(exception):
+            return error("database_busy", 503)
+        raise exception
 
     return app

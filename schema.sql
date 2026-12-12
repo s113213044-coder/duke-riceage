@@ -103,3 +103,23 @@ CREATE TABLE IF NOT EXISTS passkey_challenges (
     challenge BLOB NOT NULL,
     expires_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS login_failures (
+    username TEXT NOT NULL,
+    failed_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS login_failures_by_user ON login_failures (username, failed_at);
+
+CREATE TABLE IF NOT EXISTS register_failures (
+    failed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inventory_edits (
+    edit_id INTEGER PRIMARY KEY,
+    inventory_id INTEGER NOT NULL REFERENCES inventory (inventory_id),
+    account_id INTEGER NOT NULL REFERENCES accounts (account_id),
+    old_expiry TEXT,
+    new_expiry TEXT NOT NULL,
+    edited_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);

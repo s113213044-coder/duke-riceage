@@ -17,3 +17,4 @@ node_modules/
 .ssh/
 .DS_Store
 Thumbs.db
+backups/

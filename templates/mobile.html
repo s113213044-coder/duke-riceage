@@ -38,6 +38,7 @@
     li { padding: .55rem 0; border-bottom: 1px solid #e0e9e2; overflow-wrap: anywhere; }
     li:last-child { border-bottom: 0; }
     #date-preview { max-width: 100%; max-height: 14rem; object-fit: contain; justify-self: start; }
+    #date-crop-canvas { width: 100%; touch-action: none; cursor: crosshair; background: #132921; border-radius: .5rem; }
     .date-result { padding: .65rem; background: #edf5ef; border-radius: .45rem; }
     dialog { width: min(calc(100% - 3rem), 24rem); padding: 1.1rem; color: #17392e; border: 1px solid #cfdfd4; border-radius: .9rem; }
     dialog::backdrop { background: rgb(18 40 30 / .55); }
@@ -64,6 +65,8 @@
       <input id="username" autocomplete="username" minlength="2" maxlength="32" required>
       <label for="password">密碼</label>
       <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+      <label for="invite-code">邀請碼（建立帳號才需要）</label>
+      <input id="invite-code" autocomplete="off" maxlength="128">
       <div class="row"><button value="login">登入</button><button class="secondary" value="register">建立帳號</button></div>
       <button class="secondary" type="button" id="passkey-login" hidden>使用通行密鑰登入</button>
     </form>
@@ -83,8 +86,22 @@
             <button id="passkey-save-on-device" type="button" hidden>在手機上儲存通行密鑰</button>
           </form>
         </details>
+        <details id="account-settings">
+          <summary>帳號設定</summary>
+          <form id="account-settings-form" class="stack">
+            <label for="current-password">目前密碼</label>
+            <input type="password" id="current-password" required maxlength="128" autocomplete="current-password">
+            <label for="new-password">新密碼（修改密碼才需要）</label>
+            <input type="password" id="new-password" minlength="8" maxlength="128" autocomplete="new-password">
+            <div class="row">
+              <button value="password">修改密碼</button>
+              <button class="secondary" value="delete">刪除帳號</button>
+            </div>
+          </form>
+        </details>
       </section>
-      <p id="pending" hidden>另一個帳號正在操作。</p>
+      <p id="pending" hidden>另一個帳號正在操作，<span id="pending-timeout"></span>內未確認會自動取消。
+        <button class="secondary" id="admin-release" type="button" hidden>管理員取消這筆操作</button></p>
       <dialog id="pending-dialog" aria-labelledby="pending-title">
         <div class="stack">
           <h2 id="pending-title">待確認操作</h2>
@@ -127,6 +144,17 @@
           </div>
           <label for="date-photo">拍攝包裝上的日期</label>
           <input id="date-photo" type="file" accept="image/jpeg,image/png" capture="environment">
+          <button id="date-gallery-button" class="secondary" type="button">從相簿選日期照片</button>
+          <input id="date-gallery-photo" type="file" accept="image/jpeg,image/png" hidden>
+          <div id="date-cropper" class="stack" hidden>
+            <small id="date-crop-help">用手指在照片上拖一個框，框住日期那一行，只會上傳框內的範圍。</small>
+            <canvas id="date-crop-canvas" role="img" aria-label="日期照片，拖曳框選日期範圍" aria-describedby="date-crop-help"></canvas>
+            <div class="row">
+              <button id="date-crop-use" type="button" disabled>用框選範圍辨識</button>
+              <button id="date-crop-whole" class="secondary" type="button">不框，用整張</button>
+              <button id="date-crop-cancel" class="secondary" type="button">取消</button>
+            </div>
+          </div>
           <img id="date-preview" alt="日期照片，可用來核對辨識結果" hidden>
           <small id="date-scan-status" role="status"></small>
           <label for="observed-date">核對日期</label>
