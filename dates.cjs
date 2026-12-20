@@ -8,8 +8,11 @@ async function main() {
   }
   const mode = process.argv[2];
   const dotPrint = mode === "dot-print" || mode === "dot-batch";
-  const batch = mode === "batch" || mode === "dot-batch";
-  const worker = await createWorker(dotPrint ? "eng" : "eng+chi_tra", OEM.LSTM_ONLY, {
+  // Barcode fallback: read the number printed under the bars. A digit whitelist
+  // made the LSTM model misread printed EAN numbers, so the caller filters digits.
+  const digits = mode === "digits";
+  const batch = mode === "batch" || mode === "dot-batch" || digits;
+  const worker = await createWorker(dotPrint || digits ? "eng" : "eng+chi_tra", OEM.LSTM_ONLY, {
     langPath: join(__dirname, "ocr-model"),
     cacheMethod: "none",
   });

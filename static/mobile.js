@@ -509,7 +509,11 @@ function scanFile(input) {
   stopLiveScan();
   run(async () => {
     clearItem();
-    await setProduct(await upload("/scan", file, ["product_not_found"], { barcode_only: "1" }));
+    const result = await upload("/scan", file, ["product_not_found"], { barcode_only: "1" });
+    await setProduct(result);
+    if (result.barcode_source === "digits") {
+      show("條紋讀不到，改用條碼下方的數字辨識為 " + result.barcode + "，請和包裝核對。");
+    }
   }, "正在辨識商品…");
 }
 
@@ -536,6 +540,34 @@ const liveScanPanel = byId("live-scan-panel");
 const liveScanStatus = byId("live-scan-status");
 const liveVideo = byId("scan-video");
 const liveFormats = ["EAN-13", "EAN-8", "UPC-A"];
+// Every other frame is read as one color channel with stretched contrast, for
+// barcodes on clear film where the contents show through. 0 is the plain frame;
+// 1-3 are red, green and blue; 4 is the darkest of the three.
+const liveFrameModes = [0, 1, 0, 2, 0, 3, 0, 4];
+
+function channelFrame(image, mode) {
+  const data = image.data;
+  const pixels = data.length / 4;
+  const values = new Uint8Array(pixels);
+  const histogram = new Uint32Array(256);
+  for (let i = 0, p = 0; p < pixels; i += 4, p++) {
+    const value = mode === 4 ? Math.min(data[i], data[i + 1], data[i + 2]) : data[i + mode - 1];
+    values[p] = value;
+    histogram[value]++;
+  }
+  // Stretch the 1st to 99th percentile to the full range.
+  const cut = pixels * 0.01;
+  let low = 0;
+  for (let count = 0; low < 254 && (count += histogram[low]) <= cut; low++);
+  let high = 255;
+  for (let count = 0; high > low + 1 && (count += histogram[high]) <= cut; high--);
+  const scale = 255 / (high - low);
+  for (let i = 0, p = 0; p < pixels; i += 4, p++) {
+    const value = Math.min(255, Math.max(0, (values[p] - low) * scale));
+    data[i] = data[i + 1] = data[i + 2] = value;
+  }
+  return image;
+}
 let liveScan;
 let readerPromise;
 
@@ -614,7 +646,9 @@ async function scanLiveFrame(scan, reader, context) {
       }
       context.drawImage(liveVideo, (videoWidth - width) / 2, (videoHeight - height) / 2,
         width, height, 0, 0, outputWidth, outputHeight);
-      const hits = await reader.readBarcodes(context.getImageData(0, 0, outputWidth, outputHeight), {
+      const mode = liveFrameModes[scan.frame % liveFrameModes.length];
+      const frame = context.getImageData(0, 0, outputWidth, outputHeight);
+      const hits = await reader.readBarcodes(mode ? channelFrame(frame, mode) : frame, {
         formats: liveFormats, maxNumberOfSymbols: 2, tryRotate: true, tryHarder: true,
       });
       if (liveScan !== scan) return;
@@ -632,6 +666,8 @@ async function scanLiveFrame(scan, reader, context) {
         }, "正在查詢商品…");
         return;
       }
+      // Keep the frame mode that found a code so the next frame can confirm it.
+      if (!barcode) scan.frame++;
       scan.previous = barcode;
       showLiveScanStatus(codes.size > 1 ? "請把一個商品的條碼對準畫面中央。" : "把條碼對準畫面中央。");
     }
@@ -651,7 +687,7 @@ liveScanButton.addEventListener("click", async () => {
     showLiveScanStatus("請用 Safari 或 Chrome 開啟網站，再試一次。", true);
     return;
   }
-  const scan = { stream: null, timer: null, previous: null };
+  const scan = { stream: null, timer: null, previous: null, frame: 0 };
   liveScan = scan;
   liveScanPanel.hidden = false;
   liveScanButton.disabled = true;

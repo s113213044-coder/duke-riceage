@@ -33,7 +33,7 @@ ZXING_ASSETS = {
 }
 
 
-def read_photo():
+def read_photo(color=False):
     photo = request.files.get("photo")
     if photo is None or not photo.filename:
         return None, error("photo_required", 400)
@@ -41,7 +41,11 @@ def read_photo():
         with Image.open(photo.stream, formats=["JPEG", "PNG"]) as image:
             if image.width * image.height > 50_000_000:
                 return None, error("image_too_large", 413)
-            grayscale = ImageOps.exif_transpose(image).convert("L")
+            upright = ImageOps.exif_transpose(image)
+            grayscale = upright.convert("L")
+            if color:
+                # Keep a smaller color copy for barcodes printed on clear film.
+                return (grayscale, scaled(upright.convert("RGB"), 2400)), None
         return grayscale, None
     except Image.DecompressionBombError:
         return None, error("image_too_large", 413)
@@ -117,13 +121,35 @@ def distant_barcode_variants(image):
             yield rotate_image(tile, 45)
 
 
-def read_barcodes(image):
+def flattened(channel):
+    # Subtract the local background so shading behind clear film does not hide
+    # faint ink. Ink stays dark; ZXing tries the inverse for light bars.
+    background = channel.filter(ImageFilter.GaussianBlur(30))
+    return ImageOps.invert(ImageChops.subtract(background, channel))
+
+
+def channel_variants(color):
+    # On clear film the contents show through the spaces, so bars and spaces can
+    # have almost the same brightness in grayscale but still differ in one color
+    # channel. The film adds grain, so these variants are denoised, not sharpened.
+    small = scaled(color, 1200)
+    red, green, blue = (channel.filter(ImageFilter.MedianFilter(3)) for channel in small.split())
+    darkest = ImageChops.darker(ImageChops.darker(red, green), blue)
+    gray = small.convert("L").filter(ImageFilter.MedianFilter(3))
+    for channel in (red, green, blue, darkest):
+        yield ImageOps.autocontrast(channel, cutoff=1)
+    for channel in (gray, red, green, blue):
+        yield ImageOps.autocontrast(flattened(channel), cutoff=1)
+
+
+def read_barcodes(image, color=None):
     whole = scaled(image, 3600)
     codes = decoder("scan.cjs", png_bytes(whole), 12)
     if codes != []:
         return codes
 
     for variants in (barcode_variants(image, whole),
+                     channel_variants(color) if color is not None else (),
                      distant_barcode_variants(image) if max(image.size) > 1500 else ()):
         payload = image_batch(variants, jpeg=True)
         if payload == b"[]":
@@ -158,6 +184,8 @@ def date_ocr(images, timeout, mode=None):
         if mode == "dot-batch":
             command.extend(("-l", "eng", "--psm", "7",
                             "-c", "tessedit_char_whitelist=0123456789./:- "))
+        elif mode == "digits":
+            command.extend(("-l", "eng", "--psm", "11", "-c", "thresholding_method=2"))
         else:
             command.extend(("-l", "eng+chi_tra", "--psm", "11",
                             "-c", f"thresholding_method={2 if mode else 0}"))
@@ -367,6 +395,38 @@ def retry_date_reads(image, preview, manufacture_photo):
     return reads + recover_dot_dates(groups, manufacture_photo)
 
 
+# How EAN-13, UPC-A and EAN-8 print their digits under the bars.
+PRINTED_GROUPS = {(13,), (1, 6, 6), (7, 6), (1, 12),
+                  (12,), (1, 5, 5, 1), (1, 11), (11, 1),
+                  (8,), (4, 4)}
+COMPACT_DATE = re.compile(r"(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])")
+
+
+def barcodes_from_digits(image):
+    # Fallback when the bars cannot be read, e.g. on clear film: the same number
+    # is printed under the bars, and the check digit rejects most OCR mistakes.
+    angle = date_alignment(image)
+    base = ImageOps.autocontrast(scaled(image, 1600), cutoff=1)
+    # The alignment usually lays the bars flat, so the digits read at 90 degrees.
+    pages = (rotate_image(base, (angle + turn) % 360) for turn in (90, 270, 0, 180))
+    found = set()
+    for text in date_ocr(pages, 40, "digits"):
+        tokens = re.findall(r"[0-9]+", text)
+        for start in range(len(tokens)):
+            for end in range(start + 1, min(start + 4, len(tokens)) + 1):
+                group = tokens[start:end]
+                if tuple(map(len, group)) not in PRINTED_GROUPS:
+                    continue
+                digits = "".join(group)
+                if len(digits) == 8 and COMPACT_DATE.fullmatch(digits):
+                    continue
+                digits = digits.zfill(13) if len(digits) == 12 else digits
+                if valid_barcode(digits):
+                    found.add(digits)
+    full_length = {code for code in found if len(code) == 13}
+    return sorted(full_length or found)
+
+
 def lookup_product(barcode):
     with database() as db:
         product = db.execute("SELECT name FROM products WHERE barcode = ?", (barcode,)).fetchone()
@@ -386,12 +446,17 @@ def product_by_barcode(barcode):
 
 @api.post("/scan")
 def scan():
-    image, failure = read_photo()
+    images, failure = read_photo(color=True)
     if failure is not None:
         return failure
-    codes = read_barcodes(image)
+    image, color = images
+    codes = read_barcodes(image, color)
     if codes is None:
         return error("decoder_unavailable", 503)
+    source = "bars"
+    if not codes:
+        codes = barcodes_from_digits(image)
+        source = "digits"
     if not codes:
         return error("barcode_not_found", 422)
     if len(codes) > 1:
@@ -399,7 +464,7 @@ def scan():
 
     barcode = codes[0]
     product, rule = lookup_product(barcode)
-    result = dict(barcode=barcode, shelf_life=rule)
+    result = dict(barcode=barcode, shelf_life=rule, barcode_source=source)
     if request.form.get("barcode_only") != "1":
         result.update(read_dates(image))
     if product is None:
