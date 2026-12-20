@@ -17,6 +17,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from workflow import STORAGE_AREAS, api, connect, database, date_scan_signature, error, initialize, shelf_life, valid_barcode
 from admin import admin
+import vision
 
 try:
     from passkeys import passkeys
@@ -25,7 +26,7 @@ except ImportError:
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-passkeys-browser-20261129-1"
+BUILD_ID = "inventory-ai-dates-20261220-2"
 ROOT = Path(__file__).resolve().parent
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),
@@ -343,10 +344,19 @@ def recover_dot_dates(groups, manufacture_photo):
 
 
 def read_dates(image, retry=False, manufacture_photo=False):
-    preview = scaled(image, 1050)
-    reads = [classified_dates(text, manufacture_photo) for text in date_ocr((preview,), 14)]
-    if retry and not any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
-        reads.extend(retry_date_reads(image, preview, manufacture_photo))
+    # The vision model on the lab machine is tried first: it is faster and reads
+    # labels in context. When it answers, its answer is used even if it found no
+    # date (Tesseract on the Pi would add ~10 s and read less). When it is off or
+    # paused, use Tesseract.
+    seen = vision.read_dates(image, "manufacture" if manufacture_photo else "expiry")
+    if seen is not None:
+        reads, source = [seen], "vision"
+    else:
+        preview = scaled(image, 1050)
+        reads = [classified_dates(text, manufacture_photo) for text in date_ocr((preview,), 14)]
+        if retry and not any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
+            reads.extend(retry_date_reads(image, preview, manufacture_photo))
+        source = "ocr"
     dates, quality = expiry_candidates(reads, manufacture_photo)
     made = set().union(*(read["made"] for read in reads))
     if manufacture_photo and not made:
@@ -355,7 +365,8 @@ def read_dates(image, retry=False, manufacture_photo=False):
     labeled_expiry = set().union(*(read["expiry"] for read in reads))
     unlabeled = set().union(*(read["unknown"] for read in reads)) - made - labeled_expiry
     return dict(date_candidates=dates, date_quality=quality, manufacture_candidates=sorted(made),
-                manufacture_month_days=sorted(partial), ocr_available=bool(reads),
+                manufacture_month_days=sorted(partial), ocr_available=bool(reads), date_source=source,
+                vision_unavailable=source == "ocr" and vision.unavailable(),
                 observed_dates=dict(expiry=sorted(labeled_expiry), manufacture=sorted(made),
                                     unlabeled=sorted(unlabeled), month_days=sorted(partial)))
 
@@ -576,7 +587,7 @@ def create_app(db_path=None):
 
     @app.get("/api/health")
     def health():
-        return jsonify(build=BUILD_ID), 200, {"Cache-Control": "no-store"}
+        return jsonify(build=BUILD_ID, vision=vision.status()), 200, {"Cache-Control": "no-store"}
 
     @app.errorhandler(413)
     def too_large(_exception):

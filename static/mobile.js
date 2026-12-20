@@ -445,15 +445,23 @@ function readDateResult(result) {
   const dates = showCandidates();
   updateDateResult();
   const status = dateScanStatus;
+  // Say who read the photo: the AI on the lab machine, or the local text
+  // recognition when the AI is unreachable (less reliable, so check harder).
+  const reader = result.date_source === "vision" ? "AI "
+    : result.vision_unavailable ? "AI 暫時連不到，改用文字辨識，" : "";
   if (dates.length) {
     status.textContent = result.from_correction ? "已帶入這張照片上次確認的日期，請核對。"
       : result.date_review_kinds?.includes(dateKind.value) ? "這個辨識結果曾被修正，請仔細核對包裝。"
-      : dates.length === 1 ? "已填入 " + dates[0] + "，請核對。" : "讀到多個日期，請選擇或修正。";
+      : dates.length === 1 ? reader + (reader ? "讀到 " : "已填入 ") + dates[0]
+        + (result.vision_unavailable ? "，請仔細核對。" : "，請核對。")
+      : reader + "讀到多個日期，請選擇或修正。";
   } else if (detectedDates?.month_days.length) {
-    status.textContent = "讀到月日 " + detectedDates.month_days.join("、") + "，請補上完整日期。";
+    status.textContent = reader + "讀到月日 " + detectedDates.month_days.join("、") + "，請補上完整日期。";
   } else {
-    status.textContent = datePhotoUrl ? "這張照片未讀到完整日期，請重拍或手動填寫。" : "";
+    status.textContent = datePhotoUrl ? reader + (reader ? "沒讀到完整日期" : "這張照片未讀到完整日期")
+      + "，請重拍或手動填寫。" : "";
   }
+  status.scrollIntoView({ block: "center", behavior: "smooth" });
   show("");
 }
 
@@ -464,6 +472,8 @@ dateKind.addEventListener("change", () => {
 });
 observedDate.addEventListener("input", () => {
   dateEdited = true;
+  // The message about what was read no longer describes the field.
+  if (datePhotoUrl) dateScanStatus.textContent = "已手動修改日期，送出前請再核對一次。";
   updateDateResult();
 });
 dateChoice.addEventListener("change", () => {
@@ -736,6 +746,7 @@ datePhoto.addEventListener("change", async () => {
   clearTimeout(estimateTimer);
   showDateResult();
   status.textContent = "正在辨識日期…";
+  status.scrollIntoView({ block: "center", behavior: "smooth" });
   try {
     const result = await upload("/scan-dates", file, [], { kind, barcode: selection.barcode });
     if (revision !== dateScanRevision) return;
