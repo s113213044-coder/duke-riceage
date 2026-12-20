@@ -1,0 +1,16 @@
+[Unit]
+Description=Fridge server firewall (nftables table inet fridge)
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/fridge.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables.d/fridge.nft
+ExecStop=/usr/sbin/nft delete table inet fridge
+
+[Install]
+WantedBy=sysinit.target
