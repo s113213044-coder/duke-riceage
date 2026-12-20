@@ -26,7 +26,7 @@ except ImportError:
 
 
 DEMO_BARCODE = "4711234567899"
-BUILD_ID = "inventory-ai-dates-20261220-2"
+BUILD_ID = "inventory-ai-dates-20261220-3"
 ROOT = Path(__file__).resolve().parent
 ZXING_ASSETS = {
     "reader.js": ("iife/reader/index.js", "text/javascript"),
@@ -343,19 +343,22 @@ def recover_dot_dates(groups, manufacture_photo):
     return []
 
 
-def read_dates(image, retry=False, manufacture_photo=False):
+def read_dates(image, retry=False, manufacture_photo=False, color=None):
     # The vision model on the lab machine is tried first: it is faster and reads
     # labels in context. When it answers, its answer is used even if it found no
     # date (Tesseract on the Pi would add ~10 s and read less). When it is off or
     # paused, use Tesseract.
-    seen = vision.read_dates(image, "manufacture" if manufacture_photo else "expiry")
+    # The model gets the colour photo when there is one: ink on clear film over
+    # coloured contents is much easier to tell apart in colour than in gray.
+    seen = vision.read_dates(image if color is None else color,
+                             "manufacture" if manufacture_photo else "expiry")
     if seen is not None:
         reads, source = [seen], "vision"
     else:
         preview = scaled(image, 1050)
         reads = [classified_dates(text, manufacture_photo) for text in date_ocr((preview,), 14)]
         if retry and not any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
-            reads.extend(retry_date_reads(image, preview, manufacture_photo))
+            reads.extend(retry_date_reads(image, preview, manufacture_photo, color))
         source = "ocr"
     dates, quality = expiry_candidates(reads, manufacture_photo)
     made = set().union(*(read["made"] for read in reads))
@@ -371,7 +374,25 @@ def read_dates(image, retry=False, manufacture_photo=False):
                                     unlabeled=sorted(unlabeled), month_days=sorted(partial)))
 
 
-def retry_date_reads(image, preview, manufacture_photo):
+def film_date_images(color):
+    # Dates printed on clear film sit over the contents (juice, soda, vegetables),
+    # so plain grayscale hides the ink. Subtract the blurred background and keep
+    # dark ink, the darkest colour channel's ink, and light (white) ink.
+    small = scaled(color, 1400)
+    red, green, blue = small.split()
+    darkest = ImageChops.darker(ImageChops.darker(red, green), blue)
+    lightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    images = []
+    for channel in (small.convert("L"), darkest):
+        background = channel.filter(ImageFilter.GaussianBlur(25))
+        images.append(ImageOps.invert(ImageChops.subtract(background, channel)))
+    background = lightest.filter(ImageFilter.GaussianBlur(25))
+    images.append(ImageOps.invert(ImageChops.subtract(lightest, background)))
+    # The slight blur joins the dots of dot-matrix prints into strokes.
+    return [ImageOps.autocontrast(image, cutoff=1).filter(ImageFilter.GaussianBlur(1.5)) for image in images]
+
+
+def retry_date_reads(image, preview, manufacture_photo, color=None):
     angle = date_alignment(image)
     straight = round(angle / 90) * 90
     near_straight = abs(angle - straight) < 4
@@ -393,6 +414,11 @@ def retry_date_reads(image, preview, manufacture_photo):
     reads = [classified_dates(value, manufacture_photo) for value in texts]
     if any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")) or min(image.size) < 200:
         return reads
+    if color is not None:
+        texts = date_ocr(film_date_images(color), 18, "batch")
+        reads += [classified_dates(value, manufacture_photo) for value in texts]
+        if any(read[kind] for read in reads for kind in ("expiry", "made", "unknown")):
+            return reads
     stamp = scaled(image, 2400)
     if not near_straight:
         roll = (angle + 45) % 90 - 45
@@ -485,9 +511,10 @@ def scan():
 
 @api.post("/scan-dates")
 def scan_dates():
-    image, failure = read_photo()
+    images, failure = read_photo(color=True)
     if failure is not None:
         return failure
+    image, color = images
     barcode = request.form.get("barcode", "")
     kind = "manufacture" if request.form.get("kind") == "manufacture" else "expiry"
     account_id = session["account_id"]
@@ -514,7 +541,7 @@ def scan_dates():
                       manufacture_candidates=read["manufacture"], manufacture_month_days=[],
                       date_quality="review", ocr_available=True, from_correction=True)
     else:
-        result = read_dates(image, retry=True, manufacture_photo=kind == "manufacture")
+        result = read_dates(image, retry=True, manufacture_photo=kind == "manufacture", color=color)
     if not result["ocr_available"]:
         return error("ocr_unavailable", 503)
     if image_hash and any(result["observed_dates"][key] for key in ("expiry", "manufacture", "unlabeled")):

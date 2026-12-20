@@ -17,6 +17,7 @@ import base64
 import io
 import json
 import os
+import re
 import threading
 import time
 from datetime import date
@@ -43,7 +44,8 @@ PROMPTS = {
     ),
 }
 RULES = (
-    "只回 JSON。日期一律寫成 YYYY-MM-DD；民國年要換成西元（例如 115 年 = 2026 年）。"
+    "只回 JSON。printed 照包裝上印的樣子逐字抄下每個日期（含年份原樣，例如「115.06.30」），"
+    "其他欄位的日期一律寫成 YYYY-MM-DD；民國年要換成西元（民國年 + 1911，例如 115 年 = 2026 年）。"
     "看得到日期但不知道是哪一種，放進 other。只有月和日、沒有年份的，放進 month_days，寫成 MM-DD。"
     "只填包裝上真的印出來的日期，不要自己推算：例如只印製造日期和「保存期限 10 天」，"
     "expiry 要寫 null，製造日期放 manufacture。看不清楚的不要猜，寫 null 或空陣列。"
@@ -55,8 +57,9 @@ SCHEMA = {
         "manufacture": {"type": ["string", "null"]},
         "other": {"type": "array", "items": {"type": "string"}},
         "month_days": {"type": "array", "items": {"type": "string"}},
+        "printed": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["expiry", "manufacture", "other", "month_days"],
+    "required": ["printed", "expiry", "manufacture", "other", "month_days"],
 }
 
 
@@ -97,11 +100,39 @@ def _valid_month_day(text):
         return None
 
 
+ROC_DATE = re.compile(r"(?<![0-9])(1[0-4][0-9])\s*[年./-]\s*([0-9]{1,2})\s*[月./-]\s*([0-9]{1,2})(?![0-9])")
+
+
+def _roc_years(answer):
+    """Month-day -> western year for ROC dates the model copied as printed."""
+    years = {}
+    for text in answer.get("printed") or []:
+        for roc, month, day in ROC_DATE.findall(str(text)):
+            try:
+                value = date(int(roc) + 1911, int(month), int(day))
+            except ValueError:
+                continue
+            years[value.strftime("%m-%d")] = value.year
+    return years
+
+
+def _fix_roc(value, years):
+    # The model sometimes adds 1910 instead of 1911. When the printed text shows
+    # an ROC date with the same month and day, its conversion wins.
+    if value and value[5:] in years:
+        return f"{years[value[5:]]}{value[4:]}"
+    return value
+
+
 def to_read(answer):
     """Turn the model's JSON into the shape classified_dates() returns."""
     read = {"expiry": set(), "made": set(), "unknown": set(), "partial_made": set()}
     if not isinstance(answer, dict):
         return read
+    years = _roc_years(answer)
+    for key in ("expiry", "manufacture"):
+        answer[key] = _fix_roc(_valid_date(answer.get(key)) if answer.get(key) else None, years)
+    answer["other"] = [_fix_roc(_valid_date(value), years) for value in answer.get("other") or []]
     for key, kind in (("expiry", "expiry"), ("manufacture", "made")):
         value = _valid_date(answer.get(key)) if answer.get(key) else None
         if value:
