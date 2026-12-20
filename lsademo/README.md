@@ -49,6 +49,8 @@ Pi 上的 user 服務 `ts-ollama`（`~/.config/systemd/user/ts-ollama.service`�
 curl -x http://127.0.0.1:1056 http://100.67.38.72:11434/api/tags
 ```
 
+網站（`fridge-inventory.service`）的設定在 `~/.config/systemd/user/fridge-inventory.service.d/ollama.conf`（`BARCODE_OLLAMA_URL`／`_PROXY`／`_MODEL`）。讀效期先問 qwen3.5:9b，連不到自動改用 Tesseract。檢查：`curl -sk https://carrotlsa.duckdns.org:8443/api/health` 的 `vision` 欄位。
+
 ## 規矩
 
 - 改 Pi 之前先說要改什麼，等用戶同意
