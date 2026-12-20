@@ -24,9 +24,11 @@ table inet fridge {
         ct state established,related accept
         ct state invalid drop
 
-        # Tailscale：tailnet 裡的 HTTPS（tailscale0:443）與 WireGuard 直連
-        iifname "tailscale0" accept
-        udp dport 41641 accept
+        # Tailscale：只開 Tailscale Serve 的 HTTPS（443）和 SSH（22）。
+        # 不整張網卡放行，否則 tailnet 上的人可以繞過 HTTPS 直連 5088。
+        iifname "tailscale0" tcp dport { 22, 443 } accept comment "Tailscale Serve + SSH"
+        # WireGuard 直連：41641 = 組員的 tailscaled，41642 = 連 3060 主機的 ts-ollama
+        udp dport { 41641, 41642 } accept
 
         # 區網才能用的服務
         ip saddr @lan4 tcp dport 22 accept comment "SSH"

@@ -13,8 +13,9 @@ D:\lsademo\
 ├── firewall\                Pi 防火牆（nftables）
 │   ├── fridge.nft             規則：只管 inet fridge 表，不 flush（保留 Tailscale 規則）
 │   ├── apply.sh               試套：3 分鐘後自動撤銷
-│   ├── keep.sh                保留：裝成開機自動載入
+│   ├── keep.sh                保留：裝成開機自動載入（有防呆：撤銷已觸發就停、要確認新 SSH 測過）
 │   └── fridge-firewall.service
+├── 評審\                    Ang 與兩個 bot 對規劃的評價
 └── 開發日誌\                做了什麼的紀錄，按月份分檔
 ```
 
@@ -22,8 +23,8 @@ D:\lsademo\
 
 | 機器 | 位址 | 角色 |
 |---|---|---|
-| Raspberry Pi 3B | 192.168.1.110（固定）、Tailscale 100.101.12.49 | 主機：網站、HTTPS、燈號、門閂 |
-| 3060 主機（學校實驗室） | 10.56.20.25（固定） | Ollama 千問視覺模型，選配 |
+| Raspberry Pi 3B | 192.168.1.110（固定）；Tailscale 100.101.12.49（組員的 tailnet）＋ `pi-ollama` 100.102.6.61（用戶的 tailnet） | 主機：網站、HTTPS、燈號、門閂 |
+| 3060 主機（學校實驗室，`desktop-6shpsc9`） | 10.56.20.25（固定）；Tailscale 100.67.38.72 | Ollama `qwen3.5:9b`（有 vision）讀日期，選配；不用帶去 demo |
 | Android 手機 | 同一台路由器 | 冰箱操控板 |
 
 連 Pi：`ssh pi@192.168.1.110`（電腦要在同一台路由器底下）
@@ -32,12 +33,24 @@ D:\lsademo\
 
 ```bash
 sudo bash ~/fridge-firewall/apply.sh   # 試套，3 分鐘後自動撤銷
-sudo bash ~/fridge-firewall/keep.sh    # 確認沒問題才保留
-sudo nft delete table inet fridge      # 臨時關掉
+sudo bash ~/fridge-firewall/keep.sh    # 用「新開的」SSH 測過才保留
+sudo nft list table inet fridge        # 看規則和被擋的次數
+sudo nft delete table inet fridge      # 臨時關掉（重開機會再載入）
+sudo systemctl disable --now fridge-firewall.service   # 永久關掉
+```
+
+已裝成 `fridge-firewall.service`（開機載入 `/etc/nftables.d/fridge.nft`）。改規則：改本資料夾的 `fridge.nft` → 複製到 Pi → 重跑 apply.sh／keep.sh。
+
+## Pi 連 3060 的 Ollama
+
+Pi 上的 user 服務 `ts-ollama`（`~/.config/systemd/user/ts-ollama.service`）是第二個 userspace Tailscale，加入用戶的 tailnet，UDP 41642。程式經 HTTP proxy `127.0.0.1:1056` 呼叫：
+
+```bash
+curl -x http://127.0.0.1:1056 http://100.67.38.72:11434/api/tags
 ```
 
 ## 規矩
 
 - 改 Pi 之前先說要改什麼，等用戶同意
 - 不用 Debian 預設的 `/etc/nftables.conf`（有 `flush ruleset`，會清掉 Tailscale 規則）
-- Ollama 不對校園網路或 IPv6 開放，只讓 Pi 的 Tailscale IP 連
+- Ollama 不對校園網路或 IPv6 開放，只走 Tailscale（校網直連 11434 已驗證被擋；IPv6 未驗）

@@ -16,4 +16,5 @@ systemd-run --quiet --unit=fridge-fw-rollback --on-active=180 /usr/sbin/nft dele
 nft -f fridge.nft
 
 echo "已套用。3 分鐘後會自動撤銷。"
-echo "確認網站、SSH 都正常後，執行：sudo bash keep.sh"
+echo "請用『新開的』SSH 連線測試（已連著的不算），網站 8443 也打開看看。"
+echo "都正常後，3 分鐘內執行：sudo bash keep.sh"
