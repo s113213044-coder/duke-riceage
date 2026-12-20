@@ -1,0 +1,13 @@
+[Unit]
+Description=Fridge expiry LEDs
+Wants=fridge-inventory.service
+After=fridge-inventory.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/bin/fridge-lights.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
