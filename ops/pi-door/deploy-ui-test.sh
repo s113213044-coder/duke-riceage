@@ -6,7 +6,7 @@ appdir="$HOME/barcode-demo"
 [[ "$(systemctl --user show fridge-inventory.service -p WorkingDirectory --value)" == "$appdir" ]]
 systemctl is-active --quiet fridge-door.service
 backup=$(mktemp -d "$HOME/fridge-door-ui-backup.XXXXXX")
-paths=(door.py templates/door.html static/door.js static/door-home.js templates/mobile.html)
+paths=(door.py templates/door.html static/door.js static/door-home.js templates/mobile.html static/mobile.js)
 for path in "${paths[@]}"; do
     if [[ -f "$appdir/$path" ]]; then
         mkdir -p "$backup/$(dirname "$path")"
@@ -25,7 +25,7 @@ trap rollback ERR
 for path in door.py templates/door.html static/door.js static/door-home.js; do
     install -m 644 "$src/$path" "$appdir/$path"
 done
-python3 "$src/ops/pi-door/patch-home.py" "$appdir/templates/mobile.html"
+python3 "$src/ops/pi-door/patch-home.py" "$appdir/templates/mobile.html" "$appdir/static/mobile.js"
 "$appdir/.venv/bin/python" -m py_compile "$appdir/door.py"
 systemctl --user restart fridge-inventory.service
 ok=0

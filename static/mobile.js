@@ -35,6 +35,8 @@ const errors = {
   invalid_username: "請輸入 2 到 32 字的帳號，可用文字、數字、底線、點或連字號。",
   invalid_password: "密碼長度需為 8 到 128 字。",
   username_taken: "這個帳號已存在，請登入或換個名稱。",
+  door_readonly: "\u51b0\u7bb1\u9396\u9580\u6216\u7531\u5176\u4ed6\u4f7f\u7528\u8005\u4f7f\u7528\uff0c\u76ee\u524d\u53ea\u80fd\u67e5\u770b\u3002",
+  lock_before_logout: "\u8acb\u5148\u624b\u52d5\u4e0a\u9396\u518d\u767b\u51fa\u3002",
   login_required: "請先登入。",
   invalid_image: "請拍攝或選擇 JPG 或 PNG 圖片。",
   image_too_large: "圖片尺寸過大，請改用較小的圖片。",
@@ -118,7 +120,7 @@ function renderItems(items) {
     const button = document.createElement("button");
     button.className = "secondary";
     button.textContent = item.can_take ? "申請取出" : "私人食物";
-    button.disabled = !item.can_take || current.busy;
+    button.disabled = !item.can_take || current.busy || !current.door_editable;
     button.addEventListener("click", () => run(async () => {
       await post("/operations", { action: "out", request_id: requestId(), inventory_id: item.inventory_id });
       await refresh();
@@ -149,7 +151,8 @@ function render(state) {
   const light = byId("light");
   light.dataset.color = state.light.color;
   light.textContent = { red: "紅燈 · 有食物逾期", yellow: "黃燈 · 有食物即將到期", off: "無效期警示" }[state.light.color];
-  const op = state.pending;
+  window.LSADoorAccess?.render(state);
+  const op = state.door_editable ? state.pending : null;
   byId("pending").hidden = !state.busy || Boolean(op);
   byId("pending-details").textContent = op
     ? (op.action === "in" ? "入庫 " : "取出 ") + op.name + " · " + state.storage_areas[op.storage_area] +
@@ -163,7 +166,7 @@ function render(state) {
   } else if (!op && pendingDialog.open) {
     pendingDialog.close();
   }
-  byId("check-in").hidden = state.busy;
+  byId("check-in").hidden = state.busy || !state.door_editable;
   renderItems(state.items);
   const history = byId("history");
   history.replaceChildren();

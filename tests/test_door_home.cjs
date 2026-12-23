@@ -9,7 +9,7 @@ function setup(grant, ok=true) {
  for (const id of ["qr-door-controls","qr-door-relock","qr-door-status","logout"])
    elements[id]={hidden:id==="qr-door-controls",disabled:false,textContent:"",handlers:{},
    addEventListener(name,fn){this.handlers[name]=fn}};
- vm.runInNewContext(code,{document:{getElementById:id=>elements[id]},confirm:()=>true,
+ vm.runInNewContext(code,{window:{},location:{reload(){}},document:{getElementById:id=>elements[id]},confirm:()=>true,
    fetch:async (path, opts)=>{calls.push([path,opts.method||"GET"]);
     return {ok:path==="/api/door/grant"||ok,json:async()=>path==="/api/door/grant"?{can_relock:grant}:{ok}}}});
  return {calls,elements};

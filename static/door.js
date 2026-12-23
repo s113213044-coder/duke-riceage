@@ -25,8 +25,9 @@
       await api("/api/state");
       attempted=true; login.hidden=true;
       say("正在解鎖…");
-      await api("/api/door/command", {token,action:"unlock"});
-      say("已送出解鎖動作，請拉開冰箱門。"); lock.hidden=false;
+      const result = await api("/api/door/command", {token,action:"unlock"});
+      say("已送出解鎖動作，請拉開冰箱門。"); lock.hidden=result.action==="view";
+      if(result.action==="view") say("\u51b0\u7bb1\u6b63\u7531\u4ed6\u4eba\u4f7f\u7528\uff0c\u53ea\u80fd\u67e5\u770b\u3002");
       location.replace("/");
     } catch (error) {
       if (error.code==="login_required") {login.hidden=false;say("首次請登入，登入後自動解鎖。");}

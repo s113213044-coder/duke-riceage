@@ -48,8 +48,8 @@
     #live-scan-status[data-error] { color: #9c3029; }
     :focus-visible { outline: 3px solid #497e63; outline-offset: 3px; }
   </style>
-  <script defer src="{{ url_for('static', filename='mobile.js', v=build_id) }}"></script>
-  <script defer src="{{ url_for('static', filename='door-home.js', v='20261224-2') }}"></script>
+  <script defer src="{{ url_for('static', filename='door-home.js', v='20261224-3') }}"></script>
+  <script defer src="{{ url_for('static', filename='mobile.js', v=build_id ~ '-door3') }}"></script>
 </head>
 <body>
   <main id="app" data-passkey-origin="{{ passkey_origin }}">
@@ -70,6 +70,7 @@
     </form>
     <div id="fridge" hidden>
       <!-- QR door controls: actual door closed state is not sensed. -->
+      <p id="qr-door-mode" role="status" hidden></p>
       <section id="qr-door-controls" class="stack" hidden>
         <button id="qr-door-relock" type="button" class="secondary">手動上鎖冰箱</button>
         <p id="qr-door-status" role="status" aria-live="polite">已發送解鎖指令；關門後請手動上鎖。</p>
