@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>冰箱門鎖</title>
+<style>body{background:#edf5ef;color:#17392e;font:16px/1.6 system-ui,sans-serif;margin:0}main{max-width:32rem;margin:2rem auto;padding:1.25rem}section{background:white;border:1px solid #cfdfd4;border-radius:1rem;padding:1rem}form{display:grid;gap:.5rem}input,button{font:inherit;padding:.65rem;border-radius:.5rem;border:1px solid #7f9b8b;min-height:44px}button{color:white;background:#176140}button:disabled{opacity:.5}[hidden]{display:none!important}#status{min-height:2rem}a{color:#176140}</style>
+<script defer src="{{ url_for('static', filename='door.js', v='20261224-1') }}"></script></head>
+<body><main><h1>智慧冰箱門鎖</h1><section>
+<p id="status" role="status" aria-live="polite">正在確認 QR Code…</p>
+<form id="door-login" hidden><label for="door-user">帳號</label><input id="door-user" autocomplete="username" required>
+<label for="door-password">密碼</label><input id="door-password" type="password" autocomplete="current-password" required>
+<button type="submit">登入並解鎖</button></form>
+<button id="door-lock" type="button" hidden>確認門已關好，鎖門</button>
+<p><a href="/">回冰箱庫存</a></p><small>鎖門前務必先手動關好門。未安裝門感應器時，不會自動鎖回。</small>
+</section></main></body></html>

@@ -1,0 +1,24 @@
+[Unit]
+Description=LSA refrigerator local servo actuator
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=pi
+RuntimeDirectory=fridge-door
+RuntimeDirectoryMode=0750
+UMask=0007
+ExecStart=/usr/bin/python3 /usr/local/lib/fridge-door/fridge-door.py
+Environment=FRIDGE_LOCK_NS=1000000
+Environment=FRIDGE_UNLOCK_NS=2000000
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=full
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

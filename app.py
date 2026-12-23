@@ -17,6 +17,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from workflow import STORAGE_AREAS, api, connect, database, date_scan_signature, error, initialize, shelf_life, valid_barcode
 from admin import admin
+from door import door
 
 try:
     from passkeys import passkeys
@@ -475,6 +476,7 @@ def create_app(db_path=None):
     )
     app.register_blueprint(api)
     app.register_blueprint(admin)
+    app.register_blueprint(door)
     if passkeys:
         app.register_blueprint(passkeys)
     else:

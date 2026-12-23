@@ -1,0 +1,30 @@
+# 智慧冰箱 QR 門鎖
+
+原網站、帳號、資料庫、紅黃效期 LED 保留。FS90 硬體 PWM0 使用 GPIO18 / Pin 12，預設 1.0ms 鎖門、2.0ms 解鎖。機械固定後依實際方向校準。
+沒有鋁箔或門感應器時，掃碼只解鎖門閂；實際開關門由人操作，關門後按鎖門按鈕。沒有自動回鎖，不聲稱感應器確認了門狀態。
+
+## Pi 安裝
+Pi 目前使用 ~/barcode-demo 非 Git 工作區。以 pi 帳號從本分支執行:
+```bash
+bash ops/pi-door/deploy.sh
+```
+安裝保留舊 app.py 的備份，只加入新功能及註冊門鎖 Blueprint，原資料庫及環境不覆蓋。
+解鎖 QR 專用網址安裝後本機產生。原首頁不會解鎖，專用 QR 需要已登入的冰箱帳號。
+QR 可被複製，請保護其內容；首次掃碼若未登入，輸入原帳密後自動解鎖。
+掃碼網址的能力碼置於片段，避免寫入伺服器存取紀錄。不要將其提交 GitHub。
+
+產生 QR PNG（若缺少 qrencode，再安裝官方套件 sudo apt-get --no-remove install qrencode）:
+```bash
+qrencode -s 10 -o "$HOME/fridge-door-qr.png" "https://carrotlsa.duckdns.org:8443/door#token=$(cat "$HOME/.config/fridge-door/token")"
+```
+Windows CMD 下載（需輸入 Pi 密碼）:
+```cmd
+scp pi@100.101.12.49:fridge-door-qr.png .
+```
+測試時舵機保持空載; 正式帶動負載建議獨立穩定5V電源並與Pi共地，避免卡死。
+
+```bash
+systemctl is-active fridge-door.service
+systemctl --user is-active fridge-inventory.service fridge-lights.service
+```
+停止門鎖：sudo systemctl disable --now fridge-door。原網站庫存服務不受影響。
