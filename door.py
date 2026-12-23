@@ -55,4 +55,36 @@ def command():
         ok = False
     if not ok:
         return jsonify(error="door_unavailable"), 503
+    if action == "unlock":
+        session["door_relock_account"] = session["account_id"]
+    else:
+        session.pop("door_relock_account", None)
     return jsonify(ok=True, action=action)
+
+
+def can_relock():
+    account = session.get("account_id")
+    return bool(account and session.get("door_relock_account") == account)
+
+
+@door.get("/api/door/grant")
+def grant():
+    return jsonify(can_relock=can_relock()), 200, {"Cache-Control": "no-store"}
+
+
+@door.post("/api/door/relock")
+def relock():
+    if not session.get("account_id"):
+        return jsonify(error="login_required"), 401
+    if request.headers.get("Origin") != ORIGIN or not request.is_json:
+        return jsonify(error="invalid_origin"), 403
+    if not can_relock():
+        return jsonify(error="scan_required"), 403
+    try:
+        ok = actuator("lock")
+    except (OSError, ValueError):
+        ok = False
+    if not ok:
+        return jsonify(error="door_unavailable"), 503
+    session.pop("door_relock_account", None)
+    return jsonify(ok=True, action="lock")

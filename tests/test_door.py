@@ -42,6 +42,21 @@ class DoorTests(unittest.TestCase):
                 r=self.client.post(self.url,json={"token":self.token,"action":action},headers=self.origin)
                 self.assertEqual(r.status_code,200);self.assertEqual(r.json["action"],action)
                 actuator.assert_called_with(action)
+    def test_relock_grant_only_after_qr_unlock(self):
+        self.signin()
+        with patch("door.actuator", return_value=True) as actuator:
+            self.assertFalse(self.client.get("/api/door/grant").json["can_relock"])
+            self.assertEqual(self.client.post("/api/door/relock", json={}, headers=self.origin).status_code, 403)
+            actuator.assert_not_called()
+            self.assertEqual(self.client.post(self.url, json={"token":self.token,"action":"unlock"}, headers=self.origin).status_code, 200)
+            self.assertTrue(self.client.get("/api/door/grant").json["can_relock"])
+            self.assertIn(b"qr-door-relock", self.client.get("/").data)
+            self.assertEqual(self.client.post("/api/door/relock", json={}, headers={"Origin":"https://evil.example"}).status_code,403)
+            self.assertEqual(self.client.post("/api/door/relock", json={}, headers=self.origin).status_code,200)
+            actuator.assert_called_with("lock")
+            self.assertFalse(self.client.get("/api/door/grant").json["can_relock"])
+            self.assertEqual(self.client.post("/api/door/relock", json={}, headers=self.origin).status_code,403)
+
     def test_driver_unavailable(self):
         self.signin()
         with patch("door.actuator",side_effect=OSError):

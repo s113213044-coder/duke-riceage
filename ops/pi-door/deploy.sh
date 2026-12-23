@@ -67,5 +67,6 @@ if [[ "$ok" != 1 ]]; then
 fi
 systemctl is-active fridge-door.service
 systemctl --user is-active fridge-inventory.service
+bash "$src/ops/pi-door/deploy-ui-test.sh"
 printf 'Backup: %s\n' "$backup"
-printf 'QR URL (private): https://carrotlsa.duckdns.org:8443/door#token=%s\n' "$(cat "$HOME/.config/fridge-door/token")"
+printf 'Existing QR token retained.\n'

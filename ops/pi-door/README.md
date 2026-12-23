@@ -30,3 +30,8 @@ systemctl --user is-active fridge-inventory.service fridge-lights.service
 停止門鎖：sudo systemctl disable --now fridge-door。原網站庫存服務不受影響。
 
 解鎖後持續硬體 PWM，直到手動鎖門或服務停止。正式安裝必須避免轉臂受阻，建議舵機獨立供電；長時間待機不應有負載或發熱。
+
+## QR login and redirect
+The QR-specific page authenticates, sends unlock, then redirects to the ordinary inventory homepage. A signed session marker permits manual lock only, never unlock. No motor command is issued by a normal homepage visit or ordinary login. The marker is cleared after successful locking or logout. No QR secret is embedded in source or in the test ZIP.
+
+To test the UI on an existing door-enabled Pi: run bash ops/pi-door/deploy-ui-test.sh. It backs up and updates only the door UI/backend files and the inventory template; it does not change GPIO, token, database, motor service, expiry LEDs, or the network.

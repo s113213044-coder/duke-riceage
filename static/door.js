@@ -27,6 +27,7 @@
       say("正在解鎖…");
       await api("/api/door/command", {token,action:"unlock"});
       say("已送出解鎖動作，請拉開冰箱門。"); lock.hidden=false;
+      location.replace("/");
     } catch (error) {
       if (error.code==="login_required") {login.hidden=false;say("首次請登入，登入後自動解鎖。");}
       else say(error.message || "無法解鎖，請重新掃描。");
