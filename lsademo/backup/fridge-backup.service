@@ -1,0 +1,9 @@
+[Unit]
+Description=Fridge database backup
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+ExecStart=%h/.local/bin/fridge-backup.sh
+UMask=0077
+NoNewPrivileges=true

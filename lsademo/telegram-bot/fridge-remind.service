@@ -1,0 +1,9 @@
+[Unit]
+Description=Send fridge expiry reminders to Telegram
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/fridge-bot.env
+ExecStart=/usr/bin/python3 %h/.local/bin/fridge-bot.py --remind
+UMask=0077
+NoNewPrivileges=true

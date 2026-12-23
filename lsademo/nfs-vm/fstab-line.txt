@@ -1,0 +1,1 @@
+127.0.0.1:/srv/fridge-backup /mnt/fridge-nfs nfs4 noauto,nofail,port=12049,proto=tcp,soft,timeo=100,retrans=2,nosuid,nodev,noexec,x-systemd.automount,x-systemd.idle-timeout=60,x-systemd.mount-timeout=20 0 0

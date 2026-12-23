@@ -1,0 +1,20 @@
+[Unit]
+Description=Fridge Telegram bot
+Wants=ts-ollama.service
+After=ts-ollama.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/fridge-bot.env
+Environment=BARCODE_OLLAMA_URL=http://100.67.38.72:11434
+Environment=BARCODE_OLLAMA_PROXY=http://127.0.0.1:1056
+Environment=BARCODE_OLLAMA_MODEL=qwen3.5:9b
+ExecStart=/usr/bin/python3 %h/.local/bin/fridge-bot.py
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=78
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

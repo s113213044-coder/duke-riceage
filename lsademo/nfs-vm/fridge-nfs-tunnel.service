@@ -1,0 +1,13 @@
+[Unit]
+Description=SSH tunnel to the NFS server on the lab VM (over Tailscale)
+Wants=ts-ollama.service
+After=ts-ollama.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/ssh -N -i %h/.ssh/fridge_nfs -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=fridge-vm -o ExitOnForwardFailure=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o "ProxyCommand=/usr/bin/tailscale --socket=%h/.local/run/ts-ollama.sock nc 100.67.38.72 2222" -L 127.0.0.1:12049:127.0.0.1:2049 s113213045@fridge-vm
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,9 @@
+# 從筆電經過 Pi 和 Tailscale 連到 3060 主機上的 VM：ssh -F D:\lsademo\nfs-vm\ssh_config fridge-vm
+Host fridge-vm
+  HostName 100.67.38.72
+  Port 2222
+  User s113213045
+  HostKeyAlias fridge-vm
+  StrictHostKeyChecking accept-new
+  ServerAliveInterval 15
+  ProxyCommand C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes -o ConnectTimeout=8 -o HostKeyAlias=192.168.1.110 pi@192.168.1.110 tailscale --socket=/home/pi/.local/run/ts-ollama.sock nc 100.67.38.72 2222

@@ -30,6 +30,9 @@ table inet fridge {
         # WireGuard 直連：41641 = 組員的 tailscaled，41642 = 連 3060 主機的 ts-ollama
         udp dport { 41641, 41642 } accept
 
+        # 網路線（eth0）：只開 SSH，不限網段，這樣直連筆電或換路由器都進得去（內建 Wi-Fi 壞了，2026-12-23）
+        iifname "eth0" tcp dport 22 accept comment "SSH over cable"
+
         # 區網才能用的服務
         ip saddr @lan4 tcp dport 22 accept comment "SSH"
         ip saddr @lan4 tcp dport 8443 accept comment "Caddy HTTPS"
