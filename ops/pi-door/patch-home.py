@@ -11,7 +11,7 @@ block = """    <div id="fridge" hidden>
         <button id="qr-door-relock" type="button" class="secondary">\u624b\u52d5\u4e0a\u9396\u51b0\u7bb1</button>
         <p id="qr-door-status" role="status" aria-live="polite">\u95dc\u9580\u5f8c\u8acb\u624b\u52d5\u4e0a\u9396\u3002</p>
       </section>"""
-script = """  <script defer src="{{ url_for('static', filename='door-home.js', v='20261224-3') }}"></script>"""
+script = """  <script defer src="{{ url_for('static', filename='door-home.js', v='20261224-4') }}"></script>"""
 if 'id="qr-door-controls"' not in text:
     if text.count(anchor) != 1:
         raise SystemExit("Unexpected fridge template; no patch written")
@@ -25,11 +25,14 @@ if "filename='door-home.js'" not in text:
         raise SystemExit("Unexpected head; no patch written")
     text = text.replace("</head>", script + "\n</head>", 1)
 else:
-    text = text.replace("filename='door-home.js', v='20261224-2'", "filename='door-home.js', v='20261224-3'")
-text = text.replace("filename='mobile.js', v=build_id)", "filename='mobile.js', v=build_id ~ '-door3')")
+    text = text.replace("filename='door-home.js', v='20261224-2'", "filename='door-home.js', v='20261224-4'")
+text = text.replace("filename='mobile.js', v=build_id)", "filename='mobile.js', v=build_id ~ '-door4')")
+text = text.replace("v=build_id ~ '-door3'", "v=build_id ~ '-door4'")
+text = text.replace("filename='door-home.js', v='20261224-3'", "filename='door-home.js', v='20261224-4'")
 js = Path(sys.argv[2])
 source = js.read_text(encoding="utf-8")
 changes = [
+ ('async function refresh() {', 'if (window.LSADoorAccess) window.LSADoorAccess.onchange = data => {\n  if (current) { Object.assign(current, data); render(current); }\n};\n\nasync function refresh() {'),
  ("button.disabled = !item.can_take || current.busy;", "button.disabled = !item.can_take || current.busy || !current.door_editable;"),
  ("const op = state.pending;", "window.LSADoorAccess?.render(state);\n  const op = state.door_editable ? state.pending : null;"),
  ('byId("check-in").hidden = state.busy;', 'byId("check-in").hidden = state.busy || !state.door_editable;'),

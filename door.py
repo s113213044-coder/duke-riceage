@@ -2,6 +2,8 @@ import os
 import re
 import secrets
 import socket
+import subprocess
+import math
 import threading
 import time
 from pathlib import Path
@@ -11,13 +13,14 @@ door = Blueprint("door", __name__)
 TOKEN_RE = re.compile(r"[0-9a-f]{64}\Z")
 ORIGIN = "https://carrotlsa.duckdns.org:8443"
 # Pi runs one Flask process with concurrent request threads. Keep the state
-# in the process so restarting always revokes editing (no door sensor).
+# in the process so restarting always revokes editing.
 mutex = threading.RLock()
 
 
 def access():
     return current_app.extensions.setdefault("fridge_access", {
         "owner": None, "grant": None, "editable": False, "last_move": -100.0,
+        "cycle": None, "phase": "locked",
     })
 
 
@@ -31,22 +34,125 @@ def editing():
     return bool(can_relock() and access()["editable"])
 
 
+def foil_enabled():
+    return (Path.home() / ".config/fridge-door/foil-enabled").is_file()
+
+
+def sensor_closed():
+    result = subprocess.run(["/usr/bin/pinctrl", "get", "23"], capture_output=True,
+                            text=True, check=True, timeout=1)
+    match = re.search(r"23:\s+ip\b[^|]*\|\s*(hi|lo)\b", result.stdout)
+    if not match:
+        raise ValueError("GPIO23 is not a readable input")
+    return match.group(1) == "lo"
+
+
+def init_sensor():
+    subprocess.run(["/usr/bin/pinctrl", "set", "23", "ip", "pu"],
+                   check=True, capture_output=True, timeout=2)
+    return sensor_closed()
+
+
+class FoilCycle:
+    def __init__(self, started):
+        self.deadline = started + 8
+        self.open_since = self.closed_since = None
+        self.saw_open = False
+
+    def observe(self, closed, now):
+        if not closed:
+            self.closed_since = None
+            if self.open_since is None:
+                self.open_since = now
+            if now - self.open_since >= .2:
+                self.saw_open = True
+            return False
+        self.open_since = None
+        if self.closed_since is None:
+            self.closed_since = now
+        return now - self.closed_since >= 1 and (self.saw_open or now >= self.deadline)
+
+
 def status_fields():
+    a = access()
+    cycle = a["cycle"]
+    remaining = max(0, math.ceil(cycle.deadline - time.monotonic())) if cycle and not cycle.saw_open else None
     return {"can_relock": can_relock(), "door_editable": editing(),
-            "door_in_use": bool(access()["owner"])}
+            "door_in_use": bool(a["owner"]), "door_phase": a["phase"],
+            "door_seconds_remaining": remaining, "foil_enabled": foil_enabled()}
 
 
-def motor(action):
+def motor(action, require_closed=False):
     a = access()
     delay = 2.1 - (time.monotonic() - a["last_move"])
     if delay > 0:
         time.sleep(delay)
+    if require_closed:
+        try:
+            if not sensor_closed():
+                return None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
     try:
         return actuator(action)
     except (OSError, ValueError):
         return False
     finally:
         a["last_move"] = time.monotonic()
+
+
+def clear_access(a):
+    a.update(owner=None, grant=None, editable=False, cycle=None, phase="locked")
+
+
+def fault(a):
+    a.update(editable=False, cycle=None, phase="fault")
+
+
+def tick(closed, now):
+    """Called with the door mutex held and the Flask app context active."""
+    a = access()
+    cycle = a["cycle"]
+    if cycle is None:
+        return
+    if not cycle.observe(closed, now):
+        a["phase"] = "opened" if cycle.saw_open else "awaiting_open"
+        return
+    if now - a["last_move"] < 2.1:
+        return
+    a["editable"] = False
+    previous = a["phase"]
+    a["phase"] = "locking"
+    result = motor("lock", require_closed=True)
+    if result is None:
+        a.update(editable=True, phase=previous)
+        cycle.closed_since = None
+    elif result:
+        # Any pending inventory operation remains unconfirmed in the database.
+        clear_access(a)
+    else:
+        fault(a)
+
+
+def watch_foil(app, cycle):
+    with app.app_context():
+        while True:
+            with mutex:
+                a = access()
+                if a["cycle"] is not cycle:
+                    return
+                try:
+                    tick(sensor_closed(), time.monotonic())
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    if a["cycle"] is cycle:
+                        fault(a)
+                    return
+            time.sleep(.12)
+
+
+def start_watch(cycle):
+    threading.Thread(target=watch_foil, args=(current_app._get_current_object(), cycle),
+                     name="fridge-foil-watch", daemon=True).start()
 
 
 @door.before_app_request
@@ -134,10 +240,21 @@ def command():
             a["grant"] = secrets.token_hex(24)
             session["door_grant"] = a["grant"]
         return jsonify(ok=True, action="unlock" if a["editable"] else "recover", **status_fields())
+    enabled = foil_enabled()
+    if enabled:
+        try:
+            init_sensor()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return jsonify(error="sensor_unavailable"), 503
     if not motor("unlock"):
         return jsonify(error="door_unavailable"), 503
-    a.update(owner=account, grant=secrets.token_hex(24), editable=True)
+    a.update(owner=account, grant=secrets.token_hex(24), editable=True,
+             cycle=None, phase="manual")
     session["door_grant"] = a["grant"]
+    if enabled:
+        cycle = FoilCycle(time.monotonic())
+        a.update(cycle=cycle, phase="awaiting_open")
+        start_watch(cycle)
     return jsonify(ok=True, action="unlock", **status_fields())
 
 
@@ -156,11 +273,26 @@ def lock_controller():
     if pending:
         return jsonify(error="operation_busy"), 409
     a = access()
+    enabled = foil_enabled()
+    if enabled:
+        try:
+            for _ in range(11):
+                if not sensor_closed():
+                    return jsonify(error="door_open"), 409
+                time.sleep(.1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            fault(a)
+            return jsonify(error="sensor_unavailable"), 503
+    was_editable = a["editable"]
     a["editable"] = False
-    if not motor("lock"):
-        # Allow the same controller to retry; editing stays disabled.
+    result = motor("lock", require_closed=enabled)
+    if result is None:
+        a["editable"] = was_editable
+        return jsonify(error="door_open"), 409
+    if not result:
+        fault(a)
         return jsonify(error="door_unavailable"), 503
-    a.update(owner=None, grant=None, editable=False)
+    clear_access(a)
     session.pop("door_grant", None)
     return jsonify(ok=True, action="lock", **status_fields())
 

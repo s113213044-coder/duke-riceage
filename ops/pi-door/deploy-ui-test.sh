@@ -6,6 +6,14 @@ appdir="$HOME/barcode-demo"
 [[ "$(systemctl --user show fridge-inventory.service -p WorkingDirectory --value)" == "$appdir" ]]
 systemctl is-active --quiet fridge-door.service
 backup=$(mktemp -d "$HOME/fridge-door-ui-backup.XXXXXX")
+flag="$HOME/.config/fridge-door/foil-enabled"
+had_flag=0
+[[ ! -f "$flag" ]] || had_flag=1
+if [[ "${1:-}" == "--foil" ]]; then
+    pinctrl set 23 ip pu
+    pinctrl get 23 | grep -E '\|[[:space:]]+lo\b' >/dev/null || {
+        echo "Keep the foil contacts joined (closed) and retry." >&2; exit 1; }
+fi
 paths=(door.py templates/door.html static/door.js static/door-home.js templates/mobile.html static/mobile.js)
 for path in "${paths[@]}"; do
     if [[ -f "$appdir/$path" ]]; then
@@ -18,6 +26,7 @@ rollback() {
         if [[ -f "$backup/$path" ]]; then cp -p "$backup/$path" "$appdir/$path"
         else rm -f -- "$appdir/$path"; fi
     done
+    if [[ "$had_flag" == 0 ]]; then rm -f -- "$flag"; fi
     systemctl --user restart fridge-inventory.service || true
     echo "UI update reverted. Backup: $backup" >&2
 }
@@ -27,6 +36,10 @@ for path in door.py templates/door.html static/door.js static/door-home.js; do
 done
 python3 "$src/ops/pi-door/patch-home.py" "$appdir/templates/mobile.html" "$appdir/static/mobile.js"
 "$appdir/.venv/bin/python" -m py_compile "$appdir/door.py"
+if [[ "${1:-}" == "--foil" ]]; then
+    install -d -m 700 "$HOME/.config/fridge-door"
+    install -m 600 /dev/null "$flag"
+fi
 systemctl --user restart fridge-inventory.service
 ok=0
 for _ in {1..15}; do

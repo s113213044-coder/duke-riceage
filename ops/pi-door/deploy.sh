@@ -67,6 +67,6 @@ if [[ "$ok" != 1 ]]; then
 fi
 systemctl is-active fridge-door.service
 systemctl --user is-active fridge-inventory.service
-bash "$src/ops/pi-door/deploy-ui-test.sh"
+bash "$src/ops/pi-door/deploy-ui-test.sh" "$@"
 printf 'Backup: %s\n' "$backup"
 printf 'Existing QR token retained.\n'

@@ -200,6 +200,10 @@ function signedOut() {
   byId("admin-link").hidden = true;
 }
 
+if (window.LSADoorAccess) window.LSADoorAccess.onchange = data => {
+  if (current) { Object.assign(current, data); render(current); }
+};
+
 async function refresh() {
   try {
     render(await api("/state"));

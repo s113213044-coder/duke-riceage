@@ -3,7 +3,7 @@
   const status = document.getElementById("status");
   const login = document.getElementById("door-login");
   const lock = document.getElementById("door-lock");
-  const errors = {login_required:"請先登入冰箱帳號。", invalid_credentials:"帳號或密碼不正確。",
+  const errors = {sensor_unavailable:"\u92c1\u7b94\u611f\u61c9\u7570\u5e38\uff0c\u8acb\u6aa2\u67e5\u63a5\u7dda\u3002",login_required:"請先登入冰箱帳號。", invalid_credentials:"帳號或密碼不正確。",
     invalid_door_code:"QR Code 無效，請重新掃描。", door_not_configured:"門鎖尚未設定。",
     door_unavailable:"舵機未完成動作，請稍後重新掃描。", invalid_origin:"請使用正式 HTTPS 網址。"};
   let token = new URLSearchParams(location.hash.slice(1)).get("token");
