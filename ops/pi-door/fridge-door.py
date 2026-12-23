@@ -30,30 +30,54 @@ def pwm_chip():
         raise RuntimeError("GPIO18 not mapped to PWM0")
     return chip
 
-def move(action, find_chip=pwm_chip, pause=time.sleep):
-    pulse = PULSES[action]
-    if not 950_000 <= pulse <= 2_050_000:
-        raise ValueError("Unsafe calibrated pulse")
-    chip = find_chip()
-    channel = chip / "pwm0"
-    if channel.exists():
-        raise RuntimeError("PWM channel busy")
-    (chip / "export").write_text("0")
+import atexit
+import signal
+held = None
+
+def release():
+    global held
+    if held is None:
+        return
+    chip, channel = held
+    held = None
     try:
-        for _ in range(20):
-            if (channel / "enable").exists():
-                break
-            pause(.05)
-        (channel / "period").write_text(str(PERIOD))
-        (channel / "duty_cycle").write_text(str(pulse))
-        (channel / "enable").write_text("1")
-        pause(0.8)
+        (channel / "enable").write_text("0")
     finally:
-        try:
-            if (channel / "enable").exists():
-                (channel / "enable").write_text("0")
-        finally:
-            (chip / "unexport").write_text("0")
+        (chip / "unexport").write_text("0")
+
+def stop(signum, frame):
+    raise SystemExit(0)
+
+atexit.register(release)
+signal.signal(signal.SIGTERM, stop)
+
+def move(action, find_chip=pwm_chip, pause=time.sleep):
+    global held
+    pulse = PULSES[action]
+    if not 950000 <= pulse <= 2050000:
+        raise ValueError("Unsafe pulse")
+    try:
+        if held is None:
+            chip = find_chip()
+            channel = chip / "pwm0"
+            if channel.exists():
+                raise RuntimeError("PWM already in use")
+            (chip / "export").write_text("0")
+            held = (chip, channel)
+            pause(0.2)
+            (channel / "period").write_text(str(PERIOD))
+            (channel / "duty_cycle").write_text(str(pulse))
+            (channel / "enable").write_text("1")
+        else:
+            chip, channel = held
+            (channel / "duty_cycle").write_text(str(pulse))
+        pause(1.5)
+        if action == "lock":
+            release()
+    except BaseException:
+        release()
+        raise
+
 
 def serve():
     for value in PULSES.values():

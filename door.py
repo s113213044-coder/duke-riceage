@@ -18,7 +18,7 @@ def door_token():
 
 def actuator(action):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(10)
+        client.settimeout(20)
         client.connect("/run/fridge-door/door.sock")
         client.sendall(action.encode("ascii") + b"\n")
         with client.makefile("rb") as response:
